@@ -1,7 +1,14 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { DocPreview, Run, Workflow, WorkflowDefinition, WorkflowSummary } from '#lib/types.js';
+import type {
+	DocPreview,
+	Mark,
+	Run,
+	Workflow,
+	WorkflowDefinition,
+	WorkflowSummary
+} from '#lib/types.js';
 
 /**
  * SQLite storage (built into Node ≥ 22). One file: `$DATA_DIR/dokstep.db` (default `./data`).
@@ -12,6 +19,9 @@ mkdirSync(DATA_DIR, { recursive: true });
 
 const db = new DatabaseSync(join(DATA_DIR, 'dokstep.db'));
 db.exec(`
+	-- another process holding the file (a second server, a backup, the sqlite3 tool) makes
+	-- writes wait up to 5 s instead of failing at once
+	PRAGMA busy_timeout = 5000;
 	PRAGMA journal_mode = WAL;
 	-- every committed save is on disk before the request returns (survives a crash / power loss)
 	PRAGMA synchronous = FULL;
@@ -44,11 +54,46 @@ db.exec(`
 	CREATE INDEX IF NOT EXISTS runs_workflow ON runs(workflow_id);
 `);
 
+/** Add columns; another process starting at the same moment may have added them already. */
+function addColumns(...statements: string[]) {
+	for (const sql of statements) {
+		try {
+			db.exec(sql);
+		} catch (e) {
+			if (!/duplicate column/i.test((e as Error).message)) throw e;
+		}
+	}
+}
+
 // Migration: `rev` = client revision of the last applied save (see saveWorkflow / saveRun).
 for (const table of ['workflows', 'runs']) {
 	const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
 	if (!cols.some((c) => c.name === 'rev'))
-		db.exec(`ALTER TABLE ${table} ADD COLUMN rev INTEGER NOT NULL DEFAULT 0`);
+		addColumns(`ALTER TABLE ${table} ADD COLUMN rev INTEGER NOT NULL DEFAULT 0`);
+}
+
+// Migration: one level of undo for in-app text edits of an example document.
+{
+	const cols = db.prepare('PRAGMA table_info(documents)').all() as { name: string }[];
+	if (!cols.some((c) => c.name === 'prev_data'))
+		addColumns(
+			'ALTER TABLE documents ADD COLUMN prev_data BLOB',
+			'ALTER TABLE documents ADD COLUMN prev_preview TEXT',
+			'ALTER TABLE documents ADD COLUMN prev_marks TEXT'
+		);
+}
+
+/** Run `fn` in one transaction: all of it is stored, or none. */
+function transaction<T>(fn: () => T): T {
+	db.exec('BEGIN IMMEDIATE');
+	try {
+		const out = fn();
+		db.exec('COMMIT');
+		return out;
+	} catch (e) {
+		db.exec('ROLLBACK');
+		throw e;
+	}
 }
 
 const now = () => new Date().toISOString();
@@ -169,6 +214,94 @@ export function addDocument(
 export function getDocumentData(id: string): { name: string; data: Uint8Array } | null {
 	const r = db.prepare('SELECT name, data FROM documents WHERE id = ?').get(id) as Row | undefined;
 	return r ? { name: r.name as string, data: r.data as Uint8Array } : null;
+}
+
+export function getDocument(id: string) {
+	const r = db
+		.prepare(
+			'SELECT workflow_id, name, data, preview, prev_data IS NOT NULL AS can_undo FROM documents WHERE id = ?'
+		)
+		.get(id) as Row | undefined;
+	if (!r) return null;
+	return {
+		workflowId: r.workflow_id as string,
+		name: r.name as string,
+		data: r.data as Uint8Array,
+		preview: JSON.parse(r.preview as string) as DocPreview,
+		canUndo: !!r.can_undo
+	};
+}
+
+/** Ids of a workflow's documents that have an edit to undo. */
+export function undoableDocuments(workflowId: string): string[] {
+	const rows = db
+		.prepare('SELECT id FROM documents WHERE workflow_id = ? AND prev_data IS NOT NULL')
+		.all(workflowId) as Row[];
+	return rows.map((r) => r.id as string);
+}
+
+/** Replace one step's marks on document `docId` inside a stored definition. */
+function setDocMarks(wf: Workflow, docId: string, marks: Mark[]) {
+	for (const s of wf.steps)
+		if (s.docs.some((d) => d.id === docId))
+			s.marks = [...s.marks.filter((m) => m.docId !== docId), ...marks];
+	db.prepare('UPDATE workflows SET definition = ?, updated_at = ? WHERE id = ?').run(
+		JSON.stringify({ steps: wf.steps } satisfies WorkflowDefinition),
+		now(),
+		wf.id
+	);
+}
+
+const docMarks = (wf: Workflow, docId: string) =>
+	wf.steps.flatMap((s) => s.marks).filter((m) => m.docId === docId);
+
+/**
+ * Store an edited document and its moved marks together, keeping the previous version
+ * (document + its marks) for undo.
+ */
+export function saveDocumentEdit(
+	wf: Workflow,
+	docId: string,
+	data: Uint8Array,
+	preview: DocPreview,
+	marks: Mark[],
+	/** New file name, when the file was replaced. */
+	name?: string
+) {
+	transaction(() => {
+		if (name) db.prepare('UPDATE documents SET name = ? WHERE id = ?').run(name, docId);
+		const before = getDocument(docId)!;
+		db.prepare(
+			'UPDATE documents SET prev_data = ?, prev_preview = ?, prev_marks = ?, data = ?, preview = ? WHERE id = ?'
+		).run(
+			before.data,
+			JSON.stringify(before.preview),
+			JSON.stringify(docMarks(wf, docId)),
+			data,
+			JSON.stringify(preview),
+			docId
+		);
+		setDocMarks(wf, docId, marks);
+	});
+}
+
+/** Restore the version before the last edit (document and its marks). Returns them, or null. */
+export function undoDocumentEdit(
+	wf: Workflow,
+	docId: string
+): { preview: DocPreview; marks: Mark[] } | null {
+	return transaction(() => {
+		const r = db
+			.prepare('SELECT prev_data, prev_preview, prev_marks FROM documents WHERE id = ?')
+			.get(docId) as Row | undefined;
+		if (!r?.prev_data) return null;
+		db.prepare(
+			'UPDATE documents SET data = prev_data, preview = prev_preview, prev_data = NULL, prev_preview = NULL, prev_marks = NULL WHERE id = ?'
+		).run(docId);
+		const marks = JSON.parse(r.prev_marks as string) as Mark[];
+		setDocMarks(wf, docId, marks);
+		return { preview: JSON.parse(r.prev_preview as string) as DocPreview, marks };
+	});
 }
 
 export function getPreviews(workflowId: string): Record<string, DocPreview> {

@@ -28,6 +28,7 @@
 
 <script lang="ts">
 	import type { DocPreview, PreviewBlock, PreviewParagraph, PreviewRun } from '#lib/types.js';
+	import type { Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
 
 	interface Props {
@@ -38,6 +39,12 @@
 		active?: Set<string>;
 		/** Margin notes per paragraph key; when given, the sheet gets a margin column. */
 		notes?: Record<string, MarginNote[]>;
+		/** Text-edit mode: clicking a paragraph calls `onparaclick` instead of marking. */
+		editMode?: boolean;
+		/** The paragraph being edited is rendered by `paraEditor` instead of as text. */
+		editingKey?: string | null;
+		paraEditor?: Snippet<[PreviewParagraph]>;
+		onparaclick?: (key: string) => void;
 		onselect?: (s: SelectionInfo) => void;
 		onrangeclick?: (id: string, rect: DOMRect) => void;
 		onerror?: (msg: string) => void;
@@ -48,6 +55,10 @@
 		ranges,
 		active = new Set(),
 		notes,
+		editMode = false,
+		editingKey = null,
+		paraEditor,
+		onparaclick,
 		onselect,
 		onrangeclick,
 		onerror
@@ -185,7 +196,7 @@
 		while (start < end && /\s/.test(text[start])) start++;
 		while (end > start && /\s/.test(text[end - 1])) end--;
 		// snap a half-selected word to the whole word (Shift/Alt keeps the exact range)
-		if (!e.altKey && !e.shiftKey) {
+		if (!editMode && !e.altKey && !e.shiftKey) {
 			while (start > 0 && start < end && inWord(text, start - 1) && inWord(text, start)) start--;
 			while (end < text.length && end > start && inWord(text, end - 1) && inWord(text, end)) end++;
 		}
@@ -194,6 +205,14 @@
 	}
 
 	function onclick(e: MouseEvent) {
+		if (editMode) {
+			// a drag-selection is for the formatting toolbar, not for opening the editor
+			const sel = window.getSelection();
+			if (sel && !sel.isCollapsed) return;
+			const p = (e.target as HTMLElement).closest<HTMLElement>('p[data-pkey]');
+			if (p && root.contains(p)) onparaclick?.(p.dataset.pkey!);
+			return;
+		}
 		const sel = window.getSelection();
 		if (sel && !sel.isCollapsed) return;
 		const el = (e.target as HTMLElement).closest<HTMLElement>('[data-range]');
@@ -218,8 +237,12 @@
 </script>
 
 {#snippet paragraph(p: PreviewParagraph)}
+	{#if editingKey === p.key && paraEditor}
+		{@render paraEditor(p)}
+	{:else}
 	<!-- no whitespace between inline nodes: it would shift character offsets -->
 	<p data-pkey={p.key} style={paraStyle(p)}>{#each groups(p) as g, gi (gi)}{#if g.range}<span class={rangeClass(g.range)} data-range={g.range.id} title={g.range.title}>{#each g.pieces as pc (pc.start)}<span data-off={pc.start} style={runStyle(pc.run, true)}>{pc.text}</span>{/each}</span>{:else}{#each g.pieces as pc (pc.start)}<span data-off={pc.start} style={runStyle(pc.run, false)}>{pc.text}</span>{/each}{/if}{/each}</p>
+{/if}
 {/snippet}
 
 {#snippet block(b: PreviewBlock)}
@@ -256,7 +279,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div bind:this={root} class="docx" class:plain={preview.plain} {onmouseup} {onclick}>
+<div bind:this={root} class="docx" class:plain={preview.plain} class:edit-mode={editMode} {onmouseup} {onclick}>
 	{#each preview.parts as part (part.name)}
 		{#if part.kind !== 'body'}
 			<div class="part-label" style:max-width={sheetWidth}>{LABEL[part.kind]}</div>
@@ -373,6 +396,19 @@
 	}
 	.docx.plain p {
 		tab-size: 8;
+	}
+	.edit-mode p[data-pkey] {
+		cursor: text;
+		border-radius: 3px;
+		outline: 1px dashed transparent;
+		outline-offset: 3px;
+	}
+	.edit-mode p[data-pkey]:hover {
+		outline-color: var(--color-accent);
+		background: color-mix(in srgb, var(--color-accent) 4%, transparent);
+	}
+	.edit-mode .mk {
+		cursor: text;
 	}
 	.docx p {
 		white-space: pre-wrap;

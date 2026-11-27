@@ -1,4 +1,6 @@
 import type { DocPreview, PreviewParagraph } from '#lib/types.js';
+import type { ParaChange } from '#lib/editor.js';
+import { type DocOp, UserError } from './docx/edit.ts';
 import type { Replacement } from './docx/fill.ts';
 
 /**
@@ -68,10 +70,64 @@ export function fillText(data: Uint8Array, replacements: Replacement[]): Uint8Ar
 		}
 		lines[i] = line;
 	}
-	const body = new TextEncoder().encode(lines.join(eol));
+	return encode(lines.join(eol), bom);
+}
+
+function encode(text: string, bom: boolean): Uint8Array {
+	const body = new TextEncoder().encode(text);
 	if (!bom) return body;
 	const out = new Uint8Array(body.length + 3);
 	out.set([0xef, 0xbb, 0xbf]);
 	out.set(body, 3);
 	return out;
+}
+
+/** Set the text of one line (`text#<line>`); a line cannot contain line breaks. */
+export function editTextLine(data: Uint8Array, para: string, text: string): Uint8Array {
+	if (/[\r\n]/.test(text)) throw new Error('A line cannot contain line breaks');
+	const { text: all, bom } = decodeText(data);
+	const { lines, eol } = split(all);
+	const i = Number(para.slice(para.lastIndexOf('#') + 1));
+	if (lines[i] === undefined) throw new Error(`No line ${para}`);
+	lines[i] = text;
+	return encode(lines.join(eol), bom);
+}
+
+/** Split / merge / delete lines; formatting and tables do not exist in plain text. */
+export function textOperation(
+	data: Uint8Array,
+	op: DocOp
+): { data: Uint8Array; change: ParaChange | null } {
+	const { text: all, bom } = decodeText(data);
+	const { lines, eol } = split(all);
+	const i = Number(op.para.slice(op.para.lastIndexOf('#') + 1));
+	const line = lines[i];
+	if (line === undefined) throw new UserError('Рядок не знайдено');
+	let change: ParaChange;
+	switch (op.kind) {
+		case 'split':
+			if (op.at < 0 || op.at > line.length) throw new UserError('Невірна позиція');
+			change = {
+				part: TEXT_PART,
+				at: i,
+				removed: 1,
+				inserted: [line.slice(0, op.at), line.slice(op.at)]
+			};
+			break;
+		case 'merge':
+			if (lines[i + 1] === undefined) throw new UserError('Це останній рядок');
+			change = { part: TEXT_PART, at: i, removed: 2, inserted: [line + lines[i + 1]] };
+			break;
+		case 'delete':
+			change = { part: TEXT_PART, at: i, removed: 1, inserted: lines.length > 1 ? [] : [''] };
+			break;
+		default:
+			throw new UserError('У файлі .txt немає форматування й таблиць');
+	}
+	const next = [
+		...lines.slice(0, change.at),
+		...change.inserted,
+		...lines.slice(change.at + change.removed)
+	];
+	return { data: encode(next.join(eol), bom), change };
 }

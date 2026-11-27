@@ -52,6 +52,15 @@ export interface Mark {
 
 export type DocFormat = 'docx' | 'txt';
 
+/** Character formatting the in-app editor can set (on a .docx). */
+export interface RunFormat {
+	b?: boolean;
+	i?: boolean;
+	u?: boolean;
+	/** Font size in pt. */
+	sz?: number;
+}
+
 export interface StepDoc {
 	id: string;
 	name: string;

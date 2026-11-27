@@ -27,7 +27,7 @@ const contentKids = (run: Element) => childElements(run).filter((k) => k.nodeNam
  * Make `pos` a run boundary: split the run whose content spans `pos` in two
  * (both halves keep the run properties). No-op at a boundary or the paragraph end.
  */
-function splitAt(doc: Document, p: Element, pos: number) {
+export function splitAt(doc: Document, p: Element, pos: number) {
 	const seg = segments(p).find((s) => s.start <= pos && pos < s.start + s.text.length);
 	if (!seg) return;
 	const offset = pos - seg.start;
@@ -47,7 +47,7 @@ function splitAt(doc: Document, p: Element, pos: number) {
 }
 
 /** Text with `\n` → `<w:br/>` and `\t` → `<w:tab/>`. */
-function appendValue(doc: Document, run: Element, value: string) {
+export function appendValue(doc: Document, run: Element, value: string) {
 	value.split('\n').forEach((line, i) => {
 		if (i) run.appendChild(wEl(doc, 'br'));
 		line.split('\t').forEach((chunk, j) => {
@@ -65,11 +65,20 @@ function appendValue(doc: Document, run: Element, value: string) {
  * formatting of the first replaced character; the example's highlight (the yellow /
  * green marker colours) is dropped.
  */
-export function replaceRange(doc: Document, p: Element, start: number, end: number, value: string) {
+export function replaceRange(
+	doc: Document,
+	p: Element,
+	start: number,
+	end: number,
+	value: string,
+	/** Text edits (not filling) keep the example's highlight and spacing exactly. */
+	opts: { edit?: boolean } = {}
+) {
 	const text = paragraphText(p);
 	if (start < 0 || end > text.length || start >= end) return;
 	// An empty value must not leave a double space behind.
-	if (!value && text[end] === ' ' && (start === 0 || text[start - 1] === ' ')) end += 1;
+	if (!opts.edit && !value && text[end] === ' ' && (start === 0 || text[start - 1] === ' '))
+		end += 1;
 
 	splitAt(doc, p, end);
 	splitAt(doc, p, start);
@@ -86,7 +95,7 @@ export function replaceRange(doc: Document, p: Element, start: number, end: numb
 	for (const k of contentKids(first)) first.removeChild(k);
 	const rPr = firstChild(first, 'w:rPr');
 	const hl = firstChild(rPr, 'w:highlight');
-	if (rPr && hl) rPr.removeChild(hl);
+	if (rPr && hl && !opts.edit) rPr.removeChild(hl);
 	appendValue(doc, first, value);
 	for (const r of rest) r.parentNode?.removeChild(r);
 }
