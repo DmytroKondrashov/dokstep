@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
+	import { api } from '#lib/api.js';
 	import AppHeader from '#lib/components/AppHeader.svelte';
 	import DocThumb from '#lib/components/DocThumb.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -29,6 +31,57 @@
 					: many;
 		return `${n} ${w}`;
 	};
+	/* ---------- export / import ---------- */
+	let exportDialog: HTMLDialogElement;
+	let picked = $state<string[]>([]);
+	let withRuns = $state(false);
+	let importing = $state(false);
+	let notice = $state<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+	function openExport() {
+		picked = data.workflows.map((w) => w.id);
+		withRuns = false;
+		exportDialog.showModal();
+	}
+
+	const exportUrl = (ids: string[], runs = false) =>
+		`/api/export?ids=${ids.join(',')}${runs ? '&runs=1' : ''}`;
+
+	function download(url: string) {
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = '';
+		a.click();
+	}
+
+	async function importFile(file: File | undefined) {
+		if (!file) return;
+		importing = true;
+		notice = null;
+		try {
+			const fd = new FormData();
+			fd.append('file', file);
+			const r = await api<{ workflows: { name: string }[]; runs: number; droppedMarks: number }>(
+				'/api/import',
+				'POST',
+				fd
+			);
+			await invalidateAll();
+			const names = r.workflows.map((w) => `«${w.name}»`).join(', ');
+			notice = {
+				kind: 'ok',
+				text:
+					`Імпортовано: ${names}.` +
+					(r.runs ? ` Справ: ${r.runs}.` : '') +
+					(r.droppedMarks ? ` Пропущено пошкоджених позначок: ${r.droppedMarks}.` : '')
+			};
+		} catch (e) {
+			notice = { kind: 'error', text: `Не вдалося імпортувати: ${(e as Error).message}` };
+		} finally {
+			importing = false;
+		}
+	}
+
 	const confirmDelete = (what: string) => (e: SubmitEvent) => {
 		if (!confirm(`Видалити ${what}? Цю дію не можна скасувати.`)) e.preventDefault();
 	};
@@ -59,6 +112,23 @@
 			</p>
 		</div>
 		<div class="flex flex-wrap gap-2.5">
+			<label class="btn cursor-pointer" title="Додати процеси з файлу .dokstep, експортованого на іншому комп’ютері">
+				<Icon name="upload" />
+				{importing ? 'Імпорт…' : 'Імпорт'}
+				<input
+					type="file"
+					accept=".dokstep,.zip"
+					class="sr-only"
+					disabled={importing}
+					onchange={(e) => {
+						importFile(e.currentTarget.files?.[0]);
+						e.currentTarget.value = '';
+					}}
+				/>
+			</label>
+			<button class="btn" disabled={!data.workflows.length} onclick={openExport}>
+				<Icon name="download" /> Експорт
+			</button>
 			<form method="POST" action="?/createDemo">
 				<button class="btn">Відкрити приклад</button>
 			</form>
@@ -67,6 +137,19 @@
 			</button>
 		</div>
 	</div>
+
+	{#if notice}
+		<p
+			class="mb-6 flex items-start gap-2 rounded-xl px-4 py-3 text-sm {notice.kind === 'ok'
+				? 'bg-inh-soft text-inh-ink'
+				: 'bg-danger-soft text-danger'}"
+			role={notice.kind === 'ok' ? 'status' : 'alert'}
+		>
+			<Icon name={notice.kind === 'ok' ? 'check' : 'alert'} size={18} class="mt-0.5" />
+			<span class="flex-1">{notice.text}</span>
+			<button class="font-semibold hover:underline" onclick={() => (notice = null)}>Закрити</button>
+		</p>
+	{/if}
 
 	{#if creating}
 		<form method="POST" action="?/createWorkflow" use:enhance class="card mb-6 flex flex-wrap items-end gap-3 p-5">
@@ -110,6 +193,14 @@
 					<span class="flex-1 text-[13px] text-muted">
 						{wf.runs ? `Справ: ${wf.runs}` : 'Справ ще немає'}
 					</span>
+					<button
+						class="btn btn-ghost btn-icon btn-sm"
+						aria-label="Експортувати процес «{wf.name}» у файл"
+						title="Експортувати у файл"
+						onclick={() => download(exportUrl([wf.id]))}
+					>
+						<Icon name="download" />
+					</button>
 					<form method="POST" action="?/deleteWorkflow" use:enhance onsubmit={confirmDelete(`процес «${wf.name}» разом з усіма справами`)}>
 						<input type="hidden" name="id" value={wf.id} />
 						<button class="btn btn-ghost btn-icon btn-sm" aria-label="Видалити процес «{wf.name}»">
@@ -201,3 +292,58 @@
 		{/if}
 	</section>
 </main>
+
+<dialog
+	bind:this={exportDialog}
+	aria-labelledby="export-title"
+	class="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-2xl border border-line bg-surface p-0 text-ink shadow-[0_16px_48px_rgb(22_27_38/0.24)] backdrop:bg-ink/40"
+>
+	<form
+		method="dialog"
+		class="flex max-h-[80vh] flex-col"
+		onsubmit={() => download(exportUrl(picked, withRuns))}
+	>
+		<div class="border-b border-line-soft p-5">
+			<h2 id="export-title" class="text-lg font-bold">Експорт процесів</h2>
+			<p class="mt-1 text-sm text-muted">
+				Файл .dokstep містить кроки, поля, позначки й зразки документів. Його можна імпортувати
+				на іншому комп’ютері — процеси додадуться як нові, нічого не буде перезаписано.
+			</p>
+		</div>
+		<fieldset class="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+			<legend class="sr-only">Процеси для експорту</legend>
+			<div class="mb-2 flex gap-3 text-[13px]">
+				<button type="button" class="font-semibold text-accent hover:underline" onclick={() => (picked = data.workflows.map((w) => w.id))}>
+					Вибрати всі
+				</button>
+				<button type="button" class="font-semibold text-accent hover:underline" onclick={() => (picked = [])}>
+					Зняти всі
+				</button>
+			</div>
+			{#each data.workflows as wf (wf.id)}
+				<label class="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-sunken">
+					<input type="checkbox" value={wf.id} bind:group={picked} class="h-4 w-4" />
+					<span class="min-w-0 flex-1 truncate font-medium">{wf.name}</span>
+					<span class="text-[13px] text-muted">{plural(wf.docs, 'документ', 'документи', 'документів')}</span>
+				</label>
+			{/each}
+		</fieldset>
+		<div class="border-t border-line-soft p-5">
+			<label class="mb-1 flex items-center gap-3 text-sm font-medium">
+				<input type="checkbox" bind:checked={withRuns} class="h-4 w-4" />
+				Додати справи (введені дані)
+			</label>
+			<p class="mb-4 pl-7 text-[13px] {withRuns ? 'text-own-ink' : 'text-muted'}">
+				{withRuns
+					? 'Справи містять персональні дані, які ви вводили. Передавайте такий файл лише надійним способом.'
+					: 'Без справ файл містить лише налаштування процесів і зразки.'}
+			</p>
+			<div class="flex justify-end gap-2">
+				<button type="button" class="btn" onclick={() => exportDialog.close()}>Скасувати</button>
+				<button class="btn btn-primary" disabled={!picked.length}>
+					<Icon name="download" /> Завантажити файл{picked.length ? ` (${picked.length})` : ''}
+				</button>
+			</div>
+		</div>
+	</form>
+</dialog>

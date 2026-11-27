@@ -84,7 +84,7 @@ for (const table of ['workflows', 'runs']) {
 }
 
 /** Run `fn` in one transaction: all of it is stored, or none. */
-function transaction<T>(fn: () => T): T {
+export function transaction<T>(fn: () => T): T {
 	db.exec('BEGIN IMMEDIATE');
 	try {
 		const out = fn();
@@ -202,9 +202,9 @@ export function addDocument(
 	workflowId: string,
 	name: string,
 	data: Uint8Array,
-	preview: DocPreview
+	preview: DocPreview,
+	id: string = newId()
 ) {
-	const id = newId();
 	db.prepare(
 		'INSERT INTO documents (id, workflow_id, name, data, preview, created_at) VALUES (?, ?, ?, ?, ?, ?)'
 	).run(id, workflowId, name, data, JSON.stringify(preview), now());
