@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import type { Snippet } from 'svelte';
 	import { LANGS, useI18n } from '#lib/i18n/index.js';
 	import Icon from './Icon.svelte';
@@ -43,6 +44,14 @@
 		{#if actions}
 			<div class="flex flex-wrap items-center gap-3">{@render actions()}</div>
 		{/if}
+		<nav aria-label={t('header.tools')} class="flex items-center gap-1">
+			<a href="/directory" class="btn btn-ghost btn-sm no-underline" aria-current={page.url.pathname === '/directory' ? 'page' : undefined}>
+				<Icon name="book" /> <span class="max-sm:sr-only">{t('nav.directory')}</span>
+			</a>
+			<a href="/help" class="btn btn-ghost btn-sm no-underline" aria-current={page.url.pathname === '/help' ? 'page' : undefined}>
+				<Icon name="help" /> <span class="max-sm:sr-only">{t('nav.help')}</span>
+			</a>
+		</nav>
 		<div class="segmented p-0.5" role="group" aria-label={t('header.language')}>
 			{#each LANGS as l (l)}
 				<button

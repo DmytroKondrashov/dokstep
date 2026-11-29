@@ -7,11 +7,13 @@
 	import DocPreview from '#lib/components/DocPreview.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import SaveStatus from '#lib/components/SaveStatus.svelte';
+	import { attrsFrom, matchingEntry, rolesOf, valuesFrom, type Role } from '#lib/directory.js';
 	import { inheritedFields } from '#lib/editor.js';
 	import { fillPreview } from '#lib/fillPreview.js';
 	import { useI18n } from '#lib/i18n/index.js';
-	import { describeTransform } from '#lib/transform.js';
-	import type { Field } from '#lib/types.js';
+	import { parseAmount } from '#lib/numwords.js';
+	import { dateStyleOf, describeTransform, formatDate, parseDate } from '#lib/transform.js';
+	import type { DirectoryEntry, Field } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -110,9 +112,112 @@
 		return `${labels.get(f.defaultFrom.fieldId) ?? '?'}${d ? ` · ${d}` : ''}`;
 	}
 
+	/* ---------- directory ---------- */
+	let directory = $state<DirectoryEntry[]>(untrack(() => data.directory));
+	const allRoles = rolesOf(wf.steps.flatMap((s) => s.fields));
+	const stepRoles = $derived(
+		rolesOf(step?.fields ?? []).map(
+			(r) => allRoles.find((a) => a.kind === r.kind && a.role === r.role)!
+		)
+	);
+	let dirNotice = $state<{ role: string; text: string; error?: boolean } | null>(null);
+
+	/** Fill every field of the role, in all steps, from the picked entry. */
+	function pick(role: Role, id: string) {
+		const entry = directory.find((e) => e.id === id);
+		if (!entry) return;
+		Object.assign(values, valuesFrom(entry, role.fields));
+		dirNotice = null;
+	}
+
+	async function saveToDirectory(role: Role) {
+		const attrs = attrsFrom(role.fields, resolved);
+		Object.assign(attrs, attrsFrom(role.fields, values));
+		if (!attrs.name) {
+			dirNotice = { role: role.role, text: t('run.dirNeedsName'), error: true };
+			return;
+		}
+		try {
+			const saved = await api<DirectoryEntry>('/api/directory', 'POST', { kind: role.kind, attrs });
+			directory = [...directory.filter((e) => e.id !== saved.id), saved].sort((a, b) =>
+				(a.attrs.name ?? '').localeCompare(b.attrs.name ?? '')
+			);
+			dirNotice = { role: role.role, text: t('run.savedToDirectory') };
+		} catch (e) {
+			dirNotice = { role: role.role, text: (e as Error).message, error: true };
+		}
+	}
+
+	let duplicateForm: HTMLFormElement;
+	/** The copy is made from what the server has: save first. */
+	async function duplicate() {
+		await save.flush();
+		duplicateForm.submit();
+	}
+
 	let downloading = $state(false);
 	let downloadError = $state(false);
-	async function download(query: string) {
+	/* ---------- validation ---------- */
+	type Problem = 'run.requiredEmpty' | 'run.invalidDate' | 'run.invalidNumber';
+
+	/** What is wrong with a field's value, if anything (a wrong format shows at once). */
+	function formatProblem(f: Field): Problem | null {
+		const v = values[f.id]?.trim();
+		if (!v) return null;
+		if (f.kind === 'date' && !parseDate(v)) return 'run.invalidDate';
+		if (f.kind === 'number' && !parseAmount(v)) return 'run.invalidNumber';
+		return null;
+	}
+	const problemOf = (f: Field): Problem | null =>
+		formatProblem(f) ?? (f.required && !resolved[f.id]?.trim() ? 'run.requiredEmpty' : null);
+
+	/** Problems in the steps a download covers; checked before generating. */
+	let check = $state<{
+		query: string;
+		items: { field: Field; step: number; problem: Problem }[];
+	} | null>(null);
+
+	function problemsFor(query: string) {
+		const only = new URLSearchParams(query).get('step');
+		return wf.steps.flatMap((s, step) =>
+			only && s.id !== only
+				? []
+				: s.fields.flatMap((field) => {
+						const problem = problemOf(field);
+						return problem ? [{ field, step, problem }] : [];
+					})
+		);
+	}
+
+	function goToField(step: number, fieldId: string) {
+		go(step);
+		requestAnimationFrame(() => document.getElementById(`f-${fieldId}`)?.focus());
+	}
+
+	/* ---------- dates ---------- */
+	const toIso = (v: string | undefined) => {
+		const d = v ? parseDate(v) : null;
+		return d ? d.toISOString().slice(0, 10) : '';
+	};
+	/** A date from the calendar or «Today», written in the style of the field's sample. */
+	function setDate(f: Field, iso: string) {
+		const d = parseDate(iso);
+		if (d) values[f.id] = formatDate(d, dateStyleOf(f.example));
+	}
+	const todayIso = () => {
+		const n = new Date();
+		return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+	};
+
+	async function download(query: string, force = false) {
+		if (!force) {
+			const items = problemsFor(query);
+			if (items.length) {
+				check = { query, items };
+				return;
+			}
+		}
+		check = null;
 		downloading = true;
 		try {
 			await save.flush();
@@ -148,6 +253,12 @@
 	{/snippet}
 	{#snippet actions()}
 		<SaveStatus state={save.state} />
+		<form bind:this={duplicateForm} method="POST" action="/?/duplicateRun">
+			<input type="hidden" name="id" value={runId} />
+			<button type="button" class="btn" title={t('run.duplicateHint')} onclick={duplicate}>
+				<Icon name="plus" /> {t('run.duplicate')}
+			</button>
+		</form>
 		<button class="btn btn-primary" disabled={!totalDocs || downloading} onclick={() => download('')}>
 			<Icon name="download" size={18} /> {t('run.downloadAll')}
 		</button>
@@ -202,6 +313,49 @@
 				<h1 class="text-2xl font-bold tracking-tight">{step.name}</h1>
 			</div>
 
+			{#if stepRoles.length}
+				<section class="card grid gap-3 p-5" aria-labelledby="dir-title">
+					<div class="flex items-center gap-2">
+						<h2 id="dir-title" class="section-title flex-1">{t('run.directory')}</h2>
+						<a href="/directory" class="text-[13px] font-semibold text-accent no-underline hover:underline">{t('run.dirManage')}</a>
+					</div>
+					{#each stepRoles as role (role.kind + role.role)}
+						{@const chosen = matchingEntry(directory, role, values)}
+						{@const options = directory.filter((e) => e.kind === role.kind)}
+						<div>
+							<div class="flex gap-1.5">
+								<label class="min-w-0 flex-1">
+									<span class="label flex items-center gap-1.5">
+										<Icon name={role.kind === 'person' ? 'user' : 'building'} size={14} />
+										{role.role}
+									</span>
+									<select class="input" value={chosen?.id ?? ''} onchange={(e) => pick(role, e.currentTarget.value)}>
+										<option value="" disabled={!!chosen}>{options.length ? t('run.pickEntry', { role: role.role }) : t('run.dirEmpty')}</option>
+										{#each options as e (e.id)}
+											<option value={e.id}>{e.attrs.name}{e.kind === 'person' && e.attrs.position ? ` — ${e.attrs.position}` : ''}</option>
+										{/each}
+									</select>
+								</label>
+								<button
+									type="button"
+									class="btn btn-icon mt-auto h-11 w-11 shrink-0"
+									title={t('run.saveToDirectoryHint', { role: role.role })}
+									onclick={() => saveToDirectory(role)}
+								>
+									<Icon name="book" size={18} /><span class="sr-only">{t('run.saveToDirectory')}</span>
+								</button>
+							</div>
+							{#if dirNotice?.role === role.role}
+								<p class="mt-1.5 flex items-center gap-1.5 text-[13px] {dirNotice.error ? 'text-danger' : 'text-inh-ink'}" role="status">
+									<Icon name={dirNotice.error ? 'alert' : 'check'} size={14} />
+									{dirNotice.text}
+								</p>
+							{/if}
+						</div>
+					{/each}
+				</section>
+			{/if}
+
 			<div class="card grid gap-5 p-5">
 				{#if !step.fields.length}
 					<p class="text-sm text-muted">
@@ -210,9 +364,13 @@
 				{/if}
 				{#each step.fields as f (f.id)}
 					{@const auto = isAuto(f)}
+					{@const problem = formatProblem(f)}
 					<div>
 						<label for="f-{f.id}" class="label flex items-center gap-2">
-							{f.label}
+							<span>
+								{f.label}{#if f.required}<span class="text-danger" aria-hidden="true">&nbsp;★</span><span class="sr-only">({t('run.requiredMark')})</span>{/if}
+							</span>
+							{#if f.directory}<span class="flex items-center gap-1 rounded-md bg-sunken px-1.5 py-px text-[11px] font-semibold text-muted" title={t('run.directory')}><Icon name="book" size={11} />{f.directory.role}</span>{/if}
 							{#if auto}<span class="rounded-md bg-inh-soft px-1.5 py-px text-[11px] font-bold tracking-wide text-inh-ink uppercase">{t('run.auto')}</span>{/if}
 						</label>
 						{#if f.kind === 'gender'}
@@ -227,6 +385,43 @@
 								<option value="f">{t('field.genderF')}</option>
 								<option value="x">{t('field.genderX')}</option>
 							</select>
+						{:else if f.kind === 'date'}
+							<div class="flex gap-1.5">
+								<input
+									id="f-{f.id}"
+									class="input"
+									class:border-danger={problem}
+									aria-invalid={!!problem}
+									aria-describedby={problem ? `p-${f.id}` : undefined}
+									bind:value={values[f.id]}
+									placeholder={auto ? resolved[f.id] : t('run.example', { example: f.example })}
+									onfocus={() => (focusedField = f.id)}
+								/>
+								<label class="btn btn-icon relative h-11 w-11 shrink-0 overflow-hidden" title={t('run.pickDate')}>
+									<Icon name="calendar" size={18} />
+									<span class="sr-only">{t('run.pickDate')}</span>
+									<input
+										type="date"
+										class="absolute inset-0 cursor-pointer opacity-0"
+										value={toIso(values[f.id] || resolved[f.id])}
+										onclick={(e) => e.currentTarget.showPicker?.()}
+										onchange={(e) => setDate(f, e.currentTarget.value)}
+									/>
+								</label>
+								<button type="button" class="btn shrink-0" onclick={() => setDate(f, todayIso())}>{t('run.today')}</button>
+							</div>
+						{:else if f.kind === 'number'}
+							<input
+								id="f-{f.id}"
+								class="input"
+								class:border-danger={problem}
+								inputmode="decimal"
+								aria-invalid={!!problem}
+								aria-describedby={problem ? `p-${f.id}` : undefined}
+								bind:value={values[f.id]}
+								placeholder={auto ? resolved[f.id] : t('run.example', { example: f.example })}
+								onfocus={() => (focusedField = f.id)}
+							/>
 						{:else if f.multiline}
 							<textarea
 								id="f-{f.id}"
@@ -243,6 +438,12 @@
 								placeholder={auto ? resolved[f.id] : t('run.example', { example: f.example })}
 								onfocus={() => (focusedField = f.id)}
 							/>
+						{/if}
+						{#if problem}
+							<p id="p-{f.id}" class="mt-1.5 flex items-center gap-1.5 text-[13px] text-danger">
+								<Icon name="alert" size={14} />
+								{t(problem, { example: f.example })}
+							</p>
 						{/if}
 						{#if f.defaultFrom}
 							<div class="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-muted">
@@ -279,6 +480,28 @@
 							</div>
 						{/each}
 					</dl>
+				</section>
+			{/if}
+
+			{#if check}
+				<section class="rounded-2xl border border-danger/30 bg-danger-soft p-5 text-sm" role="alert" aria-labelledby="check-title">
+					<h2 id="check-title" class="mb-2 flex items-center gap-2 font-bold text-danger">
+						<Icon name="alert" size={18} />
+						{t('run.checkTitle')}
+					</h2>
+					<ul class="mb-4 grid gap-1">
+						{#each check.items as item (item.field.id)}
+							<li>
+								<button class="text-left text-ink underline-offset-2 hover:underline" onclick={() => goToField(item.step, item.field.id)}>
+									{t('run.checkItem', { field: item.field.label, problem: t(item.problem, { example: item.field.example }) })}
+								</button>
+							</li>
+						{/each}
+					</ul>
+					<div class="flex flex-wrap justify-end gap-2">
+						<button class="btn" onclick={() => (check = null)}>{t('common.cancel')}</button>
+						<button class="btn btn-danger bg-surface" onclick={() => download(check!.query, true)}>{t('run.generateAnyway')}</button>
+					</div>
 				</section>
 			{/if}
 

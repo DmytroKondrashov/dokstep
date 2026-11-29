@@ -20,7 +20,14 @@ describe('translations', () => {
 	});
 
 	it('the English texts contain no Ukrainian letters (except quoted examples)', () => {
-		const allowed = new Set(['pop.baseExample']);
+		// the help page quotes Ukrainian document examples on purpose
+		const allowed = new Set([
+			'pop.baseExample',
+			'help.transforms1',
+			'help.transforms3',
+			'help.transforms4',
+			'help.filling3'
+		]);
 		for (const [key, m] of Object.entries(en))
 			if (!allowed.has(key)) expect(texts(m).join(' '), key).not.toMatch(/[А-Яа-яІіЇїЄєҐґ]/);
 	});

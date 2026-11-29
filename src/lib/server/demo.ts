@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import { addMarks, findOccurrences } from '#lib/editor.js';
 import type { Lang } from '#lib/i18n/translate.js';
-import type { DocFormat, DocPreview, Field, Step, Transform } from '#lib/types.js';
+import type { DirectoryLink, DocFormat, DocPreview, Field, Step, Transform } from '#lib/types.js';
 import { addDocument, createWorkflow, newId, saveWorkflow } from './db.ts';
 import { FORMATS, documentPreview } from './documents.ts';
 
@@ -82,7 +82,10 @@ async function makeDocx(paras: Para[]): Promise<Uint8Array> {
 interface FieldSpec {
 	key: string;
 	label: string;
-	kind?: 'gender';
+	kind?: 'date' | 'number' | 'gender';
+	required?: boolean;
+	autoNumber?: boolean;
+	directory?: DirectoryLink;
 	example: string;
 	multiline?: boolean;
 	defaultFrom?: { key: string; transform?: Transform };
@@ -123,13 +126,46 @@ const STEPS_UK: StepSpec[] = [
 			]
 		},
 		fields: [
-			{ key: 'company', label: 'Назва підприємства', example: 'Світанок' },
-			{ key: 'director', label: 'Директор (ПІБ)', example: 'Мельник Андрій Петрович' },
-			{ key: 'employee', label: 'ПІБ працівника', example: 'Петренко Олена Іванівна' },
-			{ key: 'address', label: 'Адреса працівника', example: 'м. Львів, вул. Зелена, 12, кв. 5' },
-			{ key: 'position', label: 'Посада', example: 'бухгалтер' },
-			{ key: 'start', label: 'Дата початку роботи', example: '01.12.2026' },
-			{ key: 'appDate', label: 'Дата заяви', example: '20.11.2026' }
+			{
+				key: 'company',
+				label: 'Назва підприємства',
+				example: 'Світанок',
+				directory: { kind: 'org', role: 'Підприємство', attr: 'name' }
+			},
+			{
+				key: 'director',
+				label: 'Директор (ПІБ)',
+				example: 'Мельник Андрій Петрович',
+				directory: { kind: 'person', role: 'Директор', attr: 'name' }
+			},
+			{
+				key: 'employee',
+				label: 'ПІБ працівника',
+				example: 'Петренко Олена Іванівна',
+				required: true,
+				directory: { kind: 'person', role: 'Працівник', attr: 'name' }
+			},
+			{
+				key: 'address',
+				label: 'Адреса працівника',
+				example: 'м. Львів, вул. Зелена, 12, кв. 5',
+				directory: { kind: 'person', role: 'Працівник', attr: 'address' }
+			},
+			{
+				key: 'position',
+				label: 'Посада',
+				example: 'бухгалтер',
+				required: true,
+				directory: { kind: 'person', role: 'Працівник', attr: 'position' }
+			},
+			{
+				key: 'start',
+				label: 'Дата початку роботи',
+				example: '01.12.2026',
+				kind: 'date',
+				required: true
+			},
+			{ key: 'appDate', label: 'Дата заяви', example: '20.11.2026', kind: 'date' }
 		],
 		marks: [
 			{ text: 'Світанок', key: 'company' },
@@ -189,12 +225,13 @@ const STEPS_UK: StepSpec[] = [
 		fields: [
 			{
 				key: 'orderDate',
+				kind: 'date',
 				label: 'Дата наказу',
 				example: '21.11.2026',
 				defaultFrom: { key: 'appDate', transform: { addDays: 1 } }
 			},
-			{ key: 'orderNo', label: 'Номер наказу', example: '45-к' },
-			{ key: 'salary', label: 'Посадовий оклад, грн', example: '18 000' },
+			{ key: 'orderNo', label: 'Номер наказу', example: '45-к', autoNumber: true },
+			{ key: 'salary', label: 'Посадовий оклад, грн', example: '18 000', kind: 'number' },
 			{ key: 'probation', label: 'Випробувальний термін', example: '3 місяці' }
 		],
 		marks: [
@@ -261,9 +298,10 @@ const STEPS_UK: StepSpec[] = [
 			]
 		},
 		fields: [
-			{ key: 'contractNo', label: 'Номер договору', example: '45' },
+			{ key: 'contractNo', label: 'Номер договору', example: '45', autoNumber: true },
 			{
 				key: 'contractDate',
+				kind: 'date',
 				label: 'Дата договору',
 				example: '21.11.2026',
 				defaultFrom: { key: 'orderDate' }
@@ -322,13 +360,41 @@ const STEPS_EN: StepSpec[] = [
 			]
 		},
 		fields: [
-			{ key: 'company', label: 'Company', example: 'Brightwater Ltd' },
-			{ key: 'offerDate', label: 'Offer date', example: '20 November 2026' },
-			{ key: 'candidate', label: 'Candidate name', example: 'Emily Carter' },
-			{ key: 'position', label: 'Position', example: 'Junior Accountant' },
-			{ key: 'start', label: 'Start date', example: '1 December 2026' },
-			{ key: 'salary', label: 'Annual salary', example: '£32,000' },
-			{ key: 'manager', label: 'Manager', example: 'Daniel Hughes' },
+			{
+				key: 'company',
+				label: 'Company',
+				example: 'Brightwater Ltd',
+				directory: { kind: 'org', role: 'Company', attr: 'name' }
+			},
+			{ key: 'offerDate', label: 'Offer date', example: '20 November 2026', kind: 'date' },
+			{
+				key: 'candidate',
+				label: 'Candidate name',
+				example: 'Emily Carter',
+				required: true,
+				directory: { kind: 'person', role: 'Candidate', attr: 'name' }
+			},
+			{
+				key: 'position',
+				label: 'Position',
+				example: 'Junior Accountant',
+				required: true,
+				directory: { kind: 'person', role: 'Candidate', attr: 'position' }
+			},
+			{
+				key: 'start',
+				label: 'Start date',
+				example: '1 December 2026',
+				kind: 'date',
+				required: true
+			},
+			{ key: 'salary', label: 'Annual salary', example: '£32,000', kind: 'number' },
+			{
+				key: 'manager',
+				label: 'Manager',
+				example: 'Daniel Hughes',
+				directory: { kind: 'person', role: 'Manager', attr: 'name' }
+			},
 			{ key: 'gender', label: 'Candidate gender', example: 'f', kind: 'gender' }
 		],
 		marks: [
@@ -383,9 +449,10 @@ const STEPS_EN: StepSpec[] = [
 			]
 		},
 		fields: [
-			{ key: 'contractNo', label: 'Contract number', example: 'EC-045' },
+			{ key: 'contractNo', label: 'Contract number', example: 'EC-045', autoNumber: true },
 			{
 				key: 'contractDate',
+				kind: 'date',
 				label: 'Contract date',
 				example: '23 November 2026',
 				defaultFrom: { key: 'offerDate', transform: { addDays: 3 } }
@@ -492,6 +559,9 @@ export async function buildDemo(lang: Lang, docId: (d: DemoDoc) => string) {
 					label: f.label,
 					example: f.example,
 					...(f.kind ? { kind: f.kind } : {}),
+					...(f.required ? { required: true } : {}),
+					...(f.autoNumber ? { autoNumber: true } : {}),
+					...(f.directory ? { directory: f.directory } : {}),
 					...(f.multiline ? { multiline: true } : {}),
 					defaultFrom: f.defaultFrom
 						? { fieldId: fieldId(f.defaultFrom.key), transform: f.defaultFrom.transform }

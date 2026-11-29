@@ -4,6 +4,7 @@
 	import { api } from '#lib/api.js';
 	import AppHeader from '#lib/components/AppHeader.svelte';
 	import DocThumb from '#lib/components/DocThumb.svelte';
+	import HowSteps from '#lib/components/HowSteps.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import { useI18n } from '#lib/i18n/index.js';
 	import type { PageProps } from './$types';
@@ -74,10 +75,56 @@
 		}
 	}
 
+	let restoring = $state(false);
+
+	/* ---------- the «Data» menu ---------- */
+	let menuOpen = $state(false);
+	let menuBox: HTMLElement;
+	let importInput: HTMLInputElement;
+	let restoreInput: HTMLInputElement;
+	function onWindowPointer(e: PointerEvent) {
+		if (menuOpen && menuBox && !menuBox.contains(e.target as Node)) menuOpen = false;
+	}
+	function onWindowKey(e: KeyboardEvent) {
+		if (e.key === 'Escape' && menuOpen) {
+			menuOpen = false;
+			menuBox?.querySelector<HTMLButtonElement>('button')?.focus();
+		}
+	}
+	async function restoreFile(file: File | undefined) {
+		if (!file || !confirm(t('home.restoreConfirm', { name: file.name }))) return;
+		restoring = true;
+		notice = null;
+		try {
+			const fd = new FormData();
+			fd.append('file', file);
+			const r = await api<{
+				counts: { workflows: number; documents: number; runs: number };
+				safetyCopy: string;
+			}>('/api/restore', 'POST', fd);
+			await invalidateAll();
+			notice = {
+				kind: 'ok',
+				text: t('home.restored', {
+					workflows: t('count.workflows', { n: r.counts.workflows }),
+					documents: t('count.docs', { n: r.counts.documents }),
+					runs: t('count.runs', { n: r.counts.runs }),
+					copy: r.safetyCopy
+				})
+			};
+		} catch (e) {
+			notice = { kind: 'error', text: t('home.restoreFailed', { error: (e as Error).message }) };
+		} finally {
+			restoring = false;
+		}
+	}
+
 	const confirmDelete = (what: string) => (e: SubmitEvent) => {
 		if (!confirm(t('home.confirmDelete', { what }))) e.preventDefault();
 	};
 </script>
+
+<svelte:window onpointerdown={onWindowPointer} onkeydown={onWindowKey} />
 
 <AppHeader>
 	{#snippet actions()}
@@ -103,23 +150,100 @@
 			</p>
 		</div>
 		<div class="flex flex-wrap gap-2.5">
-			<label class="btn cursor-pointer" title={t('home.importHint')}>
-				<Icon name="upload" />
-				{t(importing ? 'home.importing' : 'home.import')}
+			<div class="relative" bind:this={menuBox}>
+				<button
+					class="btn"
+					aria-haspopup="true"
+					aria-expanded={menuOpen}
+					aria-controls="data-menu"
+					disabled={importing || restoring}
+					onclick={() => (menuOpen = !menuOpen)}
+				>
+					<Icon name="database" />
+					{importing || restoring ? t('menu.busy') : t('menu.data')}
+					<Icon name="down" size={14} class="transition-transform {menuOpen ? 'rotate-180' : ''}" />
+				</button>
+				{#if menuOpen}
+					<div
+						id="data-menu"
+						class="card absolute left-0 z-40 mt-1.5 w-[22rem] max-w-[calc(100vw-2rem)] p-1.5 shadow-[0_12px_32px_rgb(22_27_38/0.16)]"
+					>
+						{#snippet item(
+							icon: 'import' | 'export' | 'database' | 'history',
+							tone: string,
+							title: string,
+							desc: string,
+							run: () => void,
+							disabled = false
+						)}
+							<button
+								class="flex w-full cursor-pointer items-start gap-3 rounded-lg p-2.5 text-left hover:bg-sunken disabled:cursor-not-allowed disabled:opacity-50"
+								{disabled}
+								onclick={() => {
+									menuOpen = false;
+									run();
+								}}
+							>
+								<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg {tone}">
+									<Icon name={icon} size={18} />
+								</span>
+								<span class="min-w-0">
+									<span class="block text-sm font-semibold">{title}</span>
+									<span class="block text-[13px] leading-snug text-muted">{desc}</span>
+								</span>
+							</button>
+						{/snippet}
+						<p class="px-2.5 pt-1.5 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
+							{t('menu.share')}
+						</p>
+						{@render item('import', 'bg-accent-soft text-accent', t('menu.importTitle'), t('menu.importDesc'), () =>
+							importInput.click()
+						)}
+						{@render item(
+							'export',
+							'bg-accent-soft text-accent',
+							t('menu.exportTitle'),
+							t('menu.exportDesc'),
+							openExport,
+							!data.workflows.length
+						)}
+						<div class="mx-2.5 my-1.5 border-t border-line-soft"></div>
+						<p class="px-2.5 pt-1 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
+							{t('menu.backupSection')}
+						</p>
+						{@render item('database', 'bg-inh-soft text-inh-ink', t('menu.backupTitle'), t('menu.backupDesc'), () =>
+							download('/api/backup')
+						)}
+						{@render item('history', 'bg-danger-soft text-danger', t('menu.restoreTitle'), t('menu.restoreDesc'), () =>
+							restoreInput.click()
+						)}
+					</div>
+				{/if}
 				<input
+					bind:this={importInput}
 					type="file"
 					accept=".dokstep,.zip"
 					class="sr-only"
-					disabled={importing}
+					tabindex="-1"
+					aria-hidden="true"
 					onchange={(e) => {
 						importFile(e.currentTarget.files?.[0]);
 						e.currentTarget.value = '';
 					}}
 				/>
-			</label>
-			<button class="btn" disabled={!data.workflows.length} onclick={openExport}>
-				<Icon name="download" /> {t('home.export')}
-			</button>
+				<input
+					bind:this={restoreInput}
+					type="file"
+					accept=".db,application/vnd.sqlite3"
+					class="sr-only"
+					tabindex="-1"
+					aria-hidden="true"
+					onchange={(e) => {
+						restoreFile(e.currentTarget.files?.[0]);
+						e.currentTarget.value = '';
+					}}
+				/>
+			</div>
 			<form method="POST" action="?/createDemo">
 				<button class="btn">{t('home.openDemo')}</button>
 			</form>
@@ -153,6 +277,23 @@
 			<button type="button" class="btn btn-ghost" onclick={() => (creating = false)}>{t('common.cancel')}</button>
 			{#if form?.error}<p class="w-full text-sm text-danger">{form.error}</p>{/if}
 		</form>
+	{/if}
+
+	{#if !data.workflows.length}
+		<section class="card mb-10 grid gap-6 p-6 sm:p-8" aria-labelledby="welcome-title">
+			<div class="max-w-2xl">
+				<h2 id="welcome-title" class="mb-2 text-2xl font-bold tracking-tight">{t('guide.welcome')}</h2>
+				<p class="text-[15px] text-muted">{t('guide.welcomeText')}</p>
+			</div>
+			<HowSteps />
+			<div class="flex flex-wrap items-center gap-2.5">
+				<form method="POST" action="?/createDemo">
+					<button class="btn btn-primary"><Icon name="sparkle" /> {t('guide.tryDemo')}</button>
+				</form>
+				<button class="btn" onclick={() => (creating = true)}><Icon name="plus" /> {t('guide.ownProcess')}</button>
+				<a href="/help" class="btn btn-ghost no-underline"><Icon name="help" /> {t('guide.readMore')}</a>
+			</div>
+		</section>
 	{/if}
 
 	<div class="mb-12 grid grid-cols-[repeat(auto-fill,minmax(360px,1fr))] gap-5">
@@ -267,6 +408,16 @@
 								<td class="px-5 py-4">
 									<div class="flex items-center justify-end gap-3">
 										<a href="/runs/{r.id}" class="font-semibold text-accent">{t(done ? 'home.open' : 'home.continue')}</a>
+										<form method="POST" action="?/duplicateRun">
+											<input type="hidden" name="id" value={r.id} />
+											<button
+												class="btn btn-ghost btn-icon btn-sm"
+												aria-label={t('home.duplicateRun', { name: r.name })}
+												title={t('run.duplicateHint')}
+											>
+												<Icon name="plus" />
+											</button>
+										</form>
 										<form method="POST" action="?/deleteRun" use:enhance onsubmit={confirmDelete(t('home.deleteRunWhat', { name: r.name }))}>
 											<input type="hidden" name="id" value={r.id} />
 											<button class="btn btn-ghost btn-icon btn-sm" aria-label={t('home.deleteRun', { name: r.name })}>

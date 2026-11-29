@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { cleanLink } from '#lib/directory.js';
 import { cleanTransform } from '#lib/transform.js';
 import type { DocFormat, DocPreview, Field, Step, StepDoc, Transform } from '#lib/types.js';
 import {
@@ -160,7 +161,12 @@ function cleanSteps(
 					{
 						id,
 						label: str(f.label, 300) || translate(lang, 'default.field'),
-						...(f.kind === 'gender' ? { kind: 'gender' as const } : {}),
+						...(['date', 'number', 'gender'].includes(f.kind as string)
+							? { kind: f.kind as 'date' | 'number' | 'gender' }
+							: {}),
+						...(f.required === true ? { required: true } : {}),
+						...(f.autoNumber === true ? { autoNumber: true } : {}),
+						...(cleanLink(f.directory) ? { directory: cleanLink(f.directory) } : {}),
 						example: str(f.example),
 						...(f.multiline === true ? { multiline: true } : {}),
 						defaultFrom: fromId ? { fieldId: fromId, transform: cleanT(from.transform) } : null

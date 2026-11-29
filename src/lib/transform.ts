@@ -210,11 +210,11 @@ export function applyDate(value: string, t: Transform): string {
 	const d = parseDate(value);
 	if (!d) return value;
 	if (t.addDays) d.setUTCDate(d.getUTCDate() + Number(t.addDays));
-	return formatDate(d, t.dateFormat ?? guessDateFormat(value));
+	return formatDate(d, t.dateFormat ?? dateStyleOf(value));
 }
 
-/** Keep the value's own style when only the day changes («+10 днів» on `2026-08-05` stays ISO). */
-function guessDateFormat(value: string): DateFormat {
+/** The style a date is written in («+10 днів» on `2026-08-05` stays ISO; a picked date matches the sample). */
+export function dateStyleOf(value: string): DateFormat {
 	const v = value.trim();
 	if (/^«/.test(v)) return 'quoted';
 	if (/^\d{4}-/.test(v)) return 'iso';

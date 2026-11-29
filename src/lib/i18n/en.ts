@@ -98,10 +98,6 @@ export const en: Messages = {
 	'home.title': 'Processes',
 	'home.intro':
 		'A process is a sequence of steps. Each step holds sample documents with the changing parts marked. After that, you only type in the data.',
-	'home.importHint': 'Add processes from a .dokstep file exported on another computer',
-	'home.import': 'Import',
-	'home.importing': 'Importing…',
-	'home.export': 'Export',
 	'home.openDemo': 'Open example',
 	'home.newWorkflow': 'New process',
 	'home.workflowName': 'Process name',
@@ -193,7 +189,6 @@ export const en: Messages = {
 		'File replaced. Marks carried over: {n}; not found in the new version: {lost} (removed).',
 	'ed.confirmDeleteStep':
 		'Delete step “{name}” with its documents and fields? This step’s fields will also disappear from later steps.',
-	'ed.formatsOnly': 'Only .docx and .txt files are supported',
 	'ed.confirmDeleteDoc': 'Delete document “{name}”?',
 	'ed.confirmDeleteDocMarks': 'Delete document “{name}” and its {n} marks?',
 	'ed.overlap': 'This text overlaps an existing mark.',
@@ -307,8 +302,9 @@ export const en: Messages = {
 	'err.badData': 'Invalid data',
 	'err.noFiles': 'No files',
 	'err.noFile': 'No file',
-	'err.unsupportedFile': '“{name}”: only .docx and .txt files are supported',
-	'err.unreadable': '“{name}”: the document could not be read',
+	'err.unsupportedFile': '“{name}”: {hint}',
+	'err.unreadable':
+		'“{name}”: the document could not be read. It may be password-protected or damaged — open it in Word and save it again.',
 	'err.docNotFound': 'Document not found',
 	'err.docNotSaved': 'The document is not saved in the step yet — try again in a moment',
 	'err.nothingToUndo': 'There is nothing to undo',
@@ -364,5 +360,206 @@ export const en: Messages = {
 	'ed.addField': 'Field',
 	'ed.addFieldHint':
 		'A new field without a mark in the document — e.g. “Gender”, for other places to pick words by it',
-	'ed.newFieldLabel': 'New field'
+	'ed.newFieldLabel': 'New field',
+	'err.notBackup': 'This is not a Dokstep backup file',
+	'err.backupDamaged': 'The backup file is damaged — nothing was changed',
+	'err.restoreFailed': 'The data could not be restored — the current data was not changed',
+	'home.restoreConfirm':
+		'Restore data from “{name}”?\n\nALL current processes, samples and cases will be replaced with the backup’s contents. The current data is saved automatically to the data/backups folder on the server first.',
+	'home.restored':
+		'Data restored: {workflows}, {documents}, {runs}. The previous data was saved to {copy}.',
+	'home.restoreFailed': 'Restore failed: {error}',
+	'count.workflows': { one: '{n} process', other: '{n} processes' },
+	'count.runs': { one: '{n} case', other: '{n} cases' },
+	'menu.data': 'Data',
+	'menu.busy': 'Please wait…',
+	'menu.share': 'Share processes',
+	'menu.importTitle': 'Import processes…',
+	'menu.importDesc': 'Add processes from a .dokstep file from another computer',
+	'menu.exportTitle': 'Export processes…',
+	'menu.exportDesc': 'Save chosen processes to a .dokstep file',
+	'menu.backupSection': 'Backup of all data',
+	'menu.backupTitle': 'Download backup',
+	'menu.backupDesc': 'A full copy of processes, samples and cases — keep it on another disk',
+	'menu.restoreTitle': 'Restore from backup…',
+	'menu.restoreDesc': 'Replace all current data with the backup’s contents',
+	'conv.doc':
+		'This is the old Word format (.doc). Open it in Word or LibreOffice and save it as “Word Document (*.docx)”, then upload that.',
+	'conv.odt':
+		'This is a LibreOffice / OpenOffice document (.odt). In LibreOffice: File → Save As → type “Word 2007–365 (.docx)”.',
+	'conv.rtf': 'This is an RTF file. Open it in Word or LibreOffice and save it as .docx.',
+	'conv.pdf':
+		'A PDF is a “snapshot” of a document and cannot be filled in. Use the original Word file (.docx); if there is none, open the PDF in Word (it converts it) and check the result.',
+	'conv.pages': 'This is a Pages document. In Pages: File → Export To → Word (.docx).',
+	'conv.other': 'A sample can be a Word document (.docx) or a text file (.txt).',
+	'conv.file': '“{name}”: {hint}',
+	'conv.notAdded': 'Not added',
+	'run.copyName': '{name} (copy)',
+	'run.duplicate': 'Duplicate case',
+	'run.duplicateHint': 'A new case with the same data (numbers move to the next one)',
+	'home.duplicateRun': 'Duplicate case “{name}”',
+	'field.autoNumber': 'Next number automatically',
+	'field.autoNumberHint': 'A new case gets the number after the latest case (e.g. 45 → 46)',
+	'field.kindDate': 'Date',
+	'field.kindNumber': 'Number / amount',
+	'field.required': 'Required',
+	'run.requiredMark': 'required field',
+	'run.requiredEmpty': 'This required field is empty',
+	'run.invalidDate': 'This does not look like a date. Example: {example}',
+	'run.invalidNumber': 'This does not look like a number',
+	'run.pickDate': 'Pick a date in the calendar',
+	'run.today': 'Today',
+	'run.checkTitle': 'Check before generating',
+	'run.checkItem': '{field} — {problem}',
+	'run.generateAnyway': 'Generate anyway',
+	'nav.directory': 'Directory',
+	'nav.help': 'How it works',
+	'dir.title': 'Directory',
+	'dir.intro':
+		'People and organisations that recur in your documents. Save them once, then pick them from a list when filling in a case: fewer typos, less retyping. The directory stays on this computer; it is included in backups but never in process exports.',
+	'dir.people': 'People',
+	'dir.orgs': 'Organisations',
+	'dir.addPerson': 'Add a person',
+	'dir.addOrg': 'Add an organisation',
+	'dir.editEntry': 'Edit entry',
+	'dir.save': 'Save',
+	'dir.search': 'Search the directory',
+	'dir.delete': 'Delete “{name}”',
+	'dir.nothingFound': 'Nothing found',
+	'dir.emptyPeople': 'No people here yet.',
+	'dir.emptyOrgs': 'No organisations here yet.',
+	'dir.emptyHint': 'Add an entry here, or press “Save to directory” on a case page.',
+	'dir.nameRequired': 'Enter a name',
+	'dir.nameHint':
+		'Write the name in its base form — the document applies the cases and formats it needs.',
+	'dir.person.name': 'Full name',
+	'dir.person.position': 'Position',
+	'dir.person.rank': 'Rank or title',
+	'dir.person.address': 'Address',
+	'dir.person.phone': 'Phone',
+	'dir.person.idCode': 'ID number',
+	'dir.person.email': 'Email',
+	'dir.org.name': 'Name',
+	'dir.org.code': 'Company number',
+	'dir.org.address': 'Address',
+	'dir.org.head': 'Head',
+	'dir.org.phone': 'Phone',
+	'dir.org.email': 'Email',
+	'dir.person.name.ex': 'Jane Smith',
+	'dir.person.position.ex': 'Director',
+	'dir.person.rank.ex': 'Dr',
+	'dir.person.address.ex': '12 High Street, Leeds LS1 4AB',
+	'dir.person.phone.ex': '+44 7700 900123',
+	'dir.person.idCode.ex': 'QQ 12 34 56 C',
+	'dir.person.email.ex': 'name@example.com',
+	'dir.org.name.ex': 'Sunrise Ltd',
+	'dir.org.code.ex': '01234567',
+	'dir.org.address.ex': '5 Market Square, York YO1 7HH',
+	'dir.org.head.ex': 'Jane Smith',
+	'dir.org.phone.ex': '+44 20 7946 0000',
+	'dir.org.email.ex': 'office@example.com',
+	'field.directory': 'From the directory',
+	'field.dirNone': 'No — typed in',
+	'field.dirPerson': 'Person',
+	'field.dirOrg': 'Organisation',
+	'field.dirRole': 'Role',
+	'field.dirRoleHint':
+		'Fields with the same role are filled from one entry: e.g. “Director” → full name and position.',
+	'field.dirAttr': 'Which detail',
+	'field.dirRoleDefaultPerson': 'Person',
+	'field.dirRoleDefaultOrg': 'Organisation',
+	'run.directory': 'From the directory',
+	'run.pickEntry': 'Choose: {role}',
+	'run.pickNone': '— none —',
+	'run.saveToDirectory': 'Save to directory',
+	'run.saveToDirectoryHint': 'Save what you typed for “{role}” as a directory entry',
+	'run.savedToDirectory': 'Saved to the directory',
+	'run.dirNeedsName': 'Fill in the name field first',
+	'run.dirManage': 'Manage the directory',
+	'header.tools': 'Sections',
+	'guide.welcome': 'Welcome to Dokstep',
+	'guide.welcomeText':
+		'Dokstep fills in your routine documents for you. Show it a finished document once and mark what changes in it — after that you only type in the data. Everything runs on this computer, with no internet and no AI.',
+	'guide.s1': 'Upload a sample',
+	'guide.s1Text':
+		'Take a document you have already filled in once (.docx or .txt). The formatting stays exactly as in Word.',
+	'guide.s2': 'Mark what changes',
+	'guide.s2Text':
+		'Select a name, a date or an amount — it becomes a field. Later steps reuse the same fields automatically, in the case or format they need.',
+	'guide.s3': 'Fill in a case',
+	'guide.s3Text':
+		'A case is one set of documents. Type the data once or pick a person from the directory; the document updates as you type.',
+	'guide.s4': 'Download the documents',
+	'guide.s4Text':
+		'Get the filled-in .docx or .txt files — one by one or all at once. For the next case just press “Duplicate”.',
+	'guide.tryDemo': 'Open the example',
+	'guide.ownProcess': 'Create your own process',
+	'guide.readMore': 'How it works',
+	'help.title': 'How Dokstep works',
+	'help.intro':
+		'Four steps take you from a finished document to a template you can fill in a minute. The quickest way to get the idea is to open the example and see how its fields are marked.',
+	'help.terms': 'Words Dokstep uses',
+	'help.process': 'Process',
+	'help.processText':
+		'A sequence of steps, e.g. “Employee onboarding”: offer → contract → notice. Set up once.',
+	'help.step': 'Step',
+	'help.stepText':
+		'A stage of the process with one or more sample documents. Each step can reuse data from the earlier ones.',
+	'help.sample': 'Sample',
+	'help.sampleText':
+		'A real, filled-in document. Dokstep keeps everything as it is and only replaces the marked parts. The sample’s text can be edited right in the editor.',
+	'help.field': 'Field',
+	'help.fieldText':
+		'What changes from case to case: a name, date, number or amount. One field can appear in many places and documents.',
+	'help.case': 'Case',
+	'help.caseText':
+		'One run of a process: the data of a particular person or event and the documents made from it. Saved automatically.',
+	'help.directory': 'Directory',
+	'help.directoryText':
+		'People and organisations that recur. A field can be linked to a role (“Director”); picking an entry then fills all the role’s fields.',
+	'help.legendOwn': 'Field typed on this step',
+	'help.legendInh': 'Field from an earlier step',
+	'help.legendHint': 'Suggestion: looks like a field',
+	'help.marking': 'Setting up a process',
+	'help.marking1':
+		'Select text in the sample with the mouse — a menu appears: create a new field or take the value from an existing one.',
+	'help.marking2':
+		'Violet dashed suggestions are places that look like field values (names in other cases, dates, amounts). Accept them with one click.',
+	'help.marking3':
+		'In a field’s settings choose its type (text, date, number, gender), mark it required, or let numbers count up automatically.',
+	'help.marking4':
+		'A mistake in the sample? Switch on edit mode: text, paragraphs, bold, table rows. There is an Undo button.',
+	'help.transforms': 'Automatic changes',
+	'help.transforms1':
+		'Ukrainian names are declined (Петренко Олена → Петренко Олені) and shortened (О. І. Петренко).',
+	'help.transforms2':
+		'English names: different orders and initials (Carter, Emily; E. Carter), the possessive (Emily’s).',
+	'help.transforms3':
+		'Dates: another format or “+10 days”. Numbers and amounts in words: “thirty-two thousand pounds”, «вісімнадцять тисяч гривень».',
+	'help.transforms4': 'By gender: he / she, «ознайомлений / ознайомлена».',
+	'help.filling': 'Filling in a case',
+	'help.filling1':
+		'Dates can be picked in a calendar or set with “Today” — they are written in the sample’s format.',
+	'help.filling2':
+		'Required fields are marked ★. Before downloading, Dokstep warns about empty fields and invalid dates or numbers.',
+	'help.filling3':
+		'Order and contract numbers can count up by themselves: after “45-к” a new case gets “46-к”.',
+	'help.filling4': '“Duplicate” creates a new case with the same data — change only what differs.',
+	'help.filling5':
+		'Fields linked to the directory are filled by picking from a list; the book button saves what you typed to the directory.',
+	'help.files': 'Which files work',
+	'help.files1': 'Samples can be .docx (Word, LibreOffice, Google Docs) or .txt.',
+	'help.files2':
+		'Open old .doc files, as well as .odt and .rtf, in Word or LibreOffice and save them as .docx.',
+	'help.files3':
+		'PDF does not work: it is a picture of a page, not editable text. Find the original Word file.',
+	'help.data': 'Your data',
+	'help.data1':
+		'Everything is stored only on this computer. Dokstep needs no internet and uses no AI.',
+	'help.data2': 'Every change is saved at once — even if the browser closes or the power goes off.',
+	'help.data3':
+		'Data menu → Backup: download a copy of everything to restore it on this or another computer.',
+	'help.data4':
+		'Export shares set-up processes with other people (never the directory; cases only if you choose).',
+	'run.dirEmpty': 'The directory is empty'
 };

@@ -81,6 +81,11 @@ a must**:
 - **Auto-fill:** a field can default to another field’s value with a transformation, e.g.
   “contract date = offer date + 3 days”. An empty field means the automatic value, which can
   always be overridden by hand.
+- **Field types:** text, **date**, **number** or **gender**, guessed from the sample and changeable
+  in the field’s settings. A field can be **required**, and a number like `45-к` or `EC-045` can
+  **count up automatically** in every new case.
+- **Directory link:** a field can be filled from the directory — a role (e.g. “Director”) and
+  which detail of the entry to use (full name, position, address…).
 
 ### Value transformations
 
@@ -144,17 +149,44 @@ With every change:
   folder per step).
 - The file name is a pattern with field values, e.g.
   `Employment contract {Contract number} {Candidate name}`.
+- **Checks before downloading:** wrong dates and numbers are flagged as you type, required fields
+  are marked ★, and before generating, Dokstep lists what is missing or wrong (with a link to each
+  field). “Generate anyway” is always possible.
+- **Dates:** a calendar button and “Today”; the date is written in the style of the sample.
+- **Duplicate case** starts a new case with the same data; automatic numbers move on to the next
+  one (`EC-045` → `EC-046`).
+- **From the directory:** one pick fills every field of a role (e.g. the director’s name and
+  position); the book button saves typed values as a new entry.
+
+### Directory
+
+People and organisations that recur in your documents, saved once on the **Directory** page (link
+in the header):
+
+- **people:** full name, position, rank or title, address, phone, ID number, email;
+- **organisations:** name, company number, address, head, phone, email.
+
+Names are kept in their base form; declension and name formats are applied by the field’s
+transformation as usual. Saving the same name again updates the entry instead of duplicating it.
+The directory is personal data: it is part of backups but **never** goes into `.dokstep` exports
+(only the fields’ links to roles do).
+
+### Getting started
+
+On the first visit the home page shows a four-step welcome (upload a sample → mark what changes →
+fill in a case → download) with a button that opens the example. The **How it works** page in the
+header explains the terms, transformations, file formats and where the data lives.
 
 ### Export and import of processes
 
 Move your processes to another computer or share them with colleagues, without a shared server.
 
-- **Export.** The “Export” button on the home page lets you pick all or some processes; the
+- **Export.** **Data → Export processes…** on the home page lets you pick all or some processes; the
   button on a process card exports just that one. The result is a single `.dokstep` file with
   the steps, fields, marks, transformations and the original samples.
 - **Cases only if you choose.** By default, entered data (cases) is not included, as it contains
-  personal data. It can be added with a separate checkbox.
-- **Import.** The “Import” button adds the file’s processes as **new** ones: existing processes
+  personal data. It can be added with a separate checkbox. The directory is never exported.
+- **Import.** **Data → Import processes…** adds the file’s processes as **new** ones: existing processes
   are never overwritten, and a taken name gets a number, e.g. “… (2)”.
 - **Safe reading.** A file from someone else is treated as untrusted. Every sample is read again,
   marks that do not point at a real place are skipped with a message, and a damaged file is not
@@ -175,6 +207,9 @@ onboarding” process (offer letter → employment contract → `.txt` welcome e
 - **`.docx`** — inserted text takes the formatting of the place it replaces. Headers, footers,
   tables, styles and the rest of the document stay untouched. The highlighting used in a sample
   to mark the changing parts is removed from the finished document.
+- **Other formats** get a clear explanation instead of a bare error: `.doc`, `.odt` and `.rtf`
+  should be opened in Word or LibreOffice and saved as `.docx`; a `.pdf` is not editable text, so
+  the original document is needed.
 - **`.txt`** — every line is a paragraph.
   - The encoding is detected automatically: UTF-8 with or without BOM, UTF-16, Windows-1251.
   - Output is UTF-8. A BOM is added if the sample had one or was not UTF-8, so older editors show
@@ -225,7 +260,25 @@ npm start                      # http://localhost:3000
 | `BODY_SIZE_LIMIT` | `100M`             | largest uploaded file (sample, export)                         |
 | `ORIGIN`          | —                  | set when Dokstep runs behind an HTTPS proxy, e.g. `https://docs.example.org` |
 
-All data lives in the one `DATA_DIR` folder: to back up, copy it.
+All data lives in the one `DATA_DIR` folder.
+
+### Backup and restore
+
+- **Backup:** choose **Data → Download backup** on the home page. It downloads `dokstep-backup-<date>.db`, a
+  complete copy of all processes, samples, cases and the directory, consistent even while someone is saving. It
+  contains personal data: keep it somewhere safe, e.g. on another disk or a USB stick.
+- **Restore:** choose **Data → Restore from backup…** and pick a backup file. After a confirmation, **all**
+  current data is replaced with the backup’s contents.
+  - The file is checked first (a real, intact Dokstep backup, every record readable); if anything
+    is wrong, nothing changes.
+  - Before replacing, the current data is saved automatically to `DATA_DIR/backups/` (the five
+    newest copies are kept), so a restore can itself be undone by restoring that copy.
+  - The replacement is a single transaction, and backups from older Dokstep versions work too.
+  - Unsaved edits that other open browser tabs still keep from before the restore are discarded
+    instead of overwriting the restored data.
+- **Manual restore** (e.g. if the app does not start): stop Dokstep, replace `DATA_DIR/dokstep.db`
+  with the backup file (renamed to `dokstep.db`; delete `dokstep.db-wal` and `dokstep.db-shm` if
+  present), start Dokstep again.
 
 The internet is needed only once, for `npm install`. To install Dokstep on a computer without
 network access, build it (`npm run build`) where the internet is available and copy the project
@@ -264,6 +317,10 @@ src/lib/types.ts                 model: process, step, field, mark, transformati
 src/lib/transform.ts             date, name, gender and letter-case transformations (client and server)
 src/lib/numwords.ts              numbers in words (English, Ukrainian), money amounts
 src/lib/editor.ts                finding text, comparing texts, moving marks
+src/lib/directory.ts             directory roles: filling fields from entries and back
+src/lib/numbering.ts             next number for automatic numbering
+src/lib/fieldKind.ts             guessing a field's type from the sample
+src/lib/fileFormats.ts           supported formats, advice for the others
 src/lib/autosave.svelte.ts       autosave without data loss
 src/lib/fillPreview.ts           live preview of the finished document
 src/lib/i18n/                    interface translations (uk.ts, en.ts) and language choice
@@ -276,7 +333,7 @@ src/lib/server/text.ts           .txt: encodings, preview, filling, editing
 src/lib/server/exchange.ts       export and import of processes (.dokstep)
 src/lib/server/demo.ts           demo processes (English and Ukrainian)
 src/lib/components/              document preview, mark panel, transformations, header, icons
-src/routes/                      home, process editor, document generation, API
+src/routes/                      home, process editor, cases, directory, help, API
 tests/                           tests (Vitest)
 ```
 
@@ -307,5 +364,6 @@ server.
 
 - Repeating blocks: a table row or a group of paragraphs per list item (witnesses, attachments).
 - Optional paragraphs that disappear when a field is empty.
-- Field types: date picker, choice from a list, calculated fields.
+- Field types: choice from a list, calculated fields.
+- Batch generation from a spreadsheet (one case per row).
 - Users and access rights for teamwork.

@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { nextNumber } from '#lib/numbering.js';
 import { parseAmount } from '#lib/numwords.js';
 import {
 	CASES,
@@ -20,7 +21,7 @@ import type {
 	Transform,
 	Workflow
 } from '#lib/types.js';
-import { getDocumentData } from './db.ts';
+import { getDocumentData, runValuesNewestFirst } from './db.ts';
 import { FORMATS, fillDocument } from './documents.ts';
 import { applyTransform } from './transform.ts';
 
@@ -255,4 +256,24 @@ export async function suggestMarks(
 		}
 	}
 	return [...groups.values()];
+}
+
+/**
+ * Values a new case starts with: `copyFrom` (duplicating a case) or nothing, plus the next
+ * number for every auto-numbered field — after the newest case that has one, else after the
+ * number in the sample.
+ */
+export function startValues(
+	wf: Workflow,
+	copyFrom: Record<string, string> = {}
+): Record<string, string> {
+	const values = { ...copyFrom };
+	const history = runValuesNewestFirst(wf.id);
+	for (const f of allFields(wf.steps)) {
+		if (!f.autoNumber) continue;
+		const last = history.find((v) => v[f.id]?.trim())?.[f.id] ?? f.example;
+		const next = nextNumber(last);
+		if (next) values[f.id] = next;
+	}
+	return values;
 }

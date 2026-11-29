@@ -91,7 +91,6 @@ describe('export / import of processes', () => {
 	});
 
 	it('rejects damaged or foreign files and imports nothing from them', async () => {
-		const before = listWorkflows().length;
 		await expect(importPackage(new TextEncoder().encode('hello'))).rejects.toThrow(
 			/не файл експорту/
 		);
@@ -114,12 +113,15 @@ describe('export / import of processes', () => {
 		const two = await JSZip.loadAsync(await exportWorkflows([id, id], false));
 		const m = await manifestOf(await two.generateAsync({ type: 'uint8array' }));
 		m.workflows[1].documents[0].file = 'documents/missing.docx';
+		// unique names: other test files add processes to the same database in parallel
+		const tag = `all-or-nothing ${Date.now()}`;
+		m.workflows[0].name = `${tag} A`;
+		m.workflows[1].name = `${tag} B`;
 		two.file('manifest.json', JSON.stringify(m));
-		const afterDemo = listWorkflows().length;
 		await expect(importPackage(await two.generateAsync({ type: 'uint8array' }))).rejects.toThrow(
 			/бракує файлу/
 		);
-		expect(listWorkflows().length).toBe(afterDemo);
-		expect(afterDemo).toBe(before + 1);
+		// the valid first process was not imported either
+		expect(listWorkflows().filter((w) => w.name.startsWith(tag))).toEqual([]);
 	});
 });

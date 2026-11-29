@@ -30,9 +30,13 @@
 		uid
 	} from '#lib/editor.js';
 	import { useI18n } from '#lib/i18n/index.js';
+	import { attrKey, isAttrOf } from '#lib/directory.js';
+	import { guessKind } from '#lib/fieldKind.js';
+	import { conversionHint } from '#lib/fileFormats.js';
 	import { describeTransform, parseGender } from '#lib/transform.js';
 	import type {
 		DocFormat,
+		Field,
 		DocPreview as Preview,
 		PreviewBlock,
 		PreviewParagraph,
@@ -44,6 +48,7 @@
 		Suggestion,
 		Transform
 	} from '#lib/types.js';
+	import { ENTRY_ATTRS, type EntryAttr, type EntryKind } from '#lib/types.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -406,6 +411,11 @@
 	let replacing = $state(false);
 	async function replaceFile(file: File | undefined) {
 		if (!file || !doc) return;
+		const hint = conversionHint(file.name);
+		if (hint) {
+			fileProblems = [t('conv.file', { name: file.name, hint: t(hint) })];
+			return;
+		}
 		const id = doc.id;
 		replacing = true;
 		try {
@@ -472,9 +482,16 @@
 	/* ---------- documents ---------- */
 	let uploading = $state(false);
 	let dragOver = $state(false);
+	/** Files that could not be added, each with how to convert it (stays until closed). */
+	let fileProblems = $state<string[]>([]);
+
 	async function upload(files: FileList | File[] | null) {
-		const list = [...(files ?? [])].filter((f) => /\.(docx|txt)$/i.test(f.name));
-		if (!list.length) return say(t('ed.formatsOnly'));
+		const all = [...(files ?? [])];
+		const list = all.filter((f) => !conversionHint(f.name));
+		fileProblems = all
+			.filter((f) => conversionHint(f.name))
+			.map((f) => t('conv.file', { name: f.name, hint: t(conversionHint(f.name)!) }));
+		if (!list.length) return;
 		const fd = new FormData();
 		for (const f of list) fd.append('files', f);
 		uploading = true;
@@ -490,7 +507,7 @@
 			}
 			docId = res[res.length - 1]?.id ?? docId;
 		} catch (e) {
-			say((e as Error).message);
+			fileProblems = [...fileProblems, (e as Error).message];
 		} finally {
 			uploading = false;
 		}
@@ -581,11 +598,13 @@
 		all: boolean
 	) {
 		if (popover?.kind !== 'new') return;
-		const field = {
+		const kind = guessKind(f.example);
+		const field: Field = {
 			id: uid(),
 			label: f.label,
 			example: f.example,
-			...(f.multiline ? { multiline: true } : {})
+			...(f.multiline ? { multiline: true } : {}),
+			...(kind ? { kind } : {})
 		};
 		step.fields.push(field);
 		addMarks(step, all ? popover.occurrences : [popover.range], field.id, f.transform);
@@ -751,7 +770,18 @@
 		await save.flush();
 		runForm.submit();
 	}
+
+	/** Directory roles already used in this process, offered when linking another field. */
+	const dirRoles = $derived([
+		...new Set(
+			wf.steps.flatMap((s) => s.fields.flatMap((f) => (f.directory ? [f.directory.role] : [])))
+		)
+	]);
 </script>
+
+<datalist id="dir-roles">
+	{#each dirRoles as r (r)}<option value={r}></option>{/each}
+</datalist>
 
 <AppHeader crumbs={[{ href: '/', label: t('nav.processes') }]}>
 	{#snippet title()}
@@ -885,6 +915,18 @@
 				</ul>
 			</div>
 
+			{#if fileProblems.length}
+				<div class="mb-4 flex items-start gap-3 rounded-xl bg-own-soft px-4 py-3 text-sm text-own-ink" role="alert">
+					<Icon name="alert" size={18} class="mt-0.5" />
+					<div class="min-w-0 flex-1">
+						<p class="mb-1 font-semibold">{t('conv.notAdded')}</p>
+						<ul class="grid gap-1">
+							{#each fileProblems as p, i (i)}<li>{p}</li>{/each}
+						</ul>
+					</div>
+					<button class="font-semibold hover:underline" onclick={() => (fileProblems = [])}>{t('common.close')}</button>
+				</div>
+			{/if}
 			{#if doc && previews[doc.id]}
 				<div class="card mb-4 flex flex-wrap items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm">
 					<span class="text-muted">{t('ed.fileName')}</span>
@@ -1149,15 +1191,16 @@
 											class="input h-10"
 											value={f.kind ?? 'text'}
 											onchange={(e) => {
-												const gender = e.currentTarget.value === 'gender';
-												if (gender) {
-													f.kind = 'gender';
-													// previews in the editor use the example: show the feminine form
-													if (!parseGender(f.example)) f.example = 'f';
-												} else delete f.kind;
+												const kind = e.currentTarget.value as NonNullable<Field['kind']>;
+												if (kind === 'text') delete f.kind;
+												else f.kind = kind;
+												// previews in the editor use the example: show the feminine form
+												if (kind === 'gender' && !parseGender(f.example)) f.example = 'f';
 											}}
 										>
 											<option value="text">{t('field.kindText')}</option>
+											<option value="date">{t('field.kindDate')}</option>
+											<option value="number">{t('field.kindNumber')}</option>
 											<option value="gender">{t('field.kindGender')}</option>
 										</select>
 									</label>
@@ -1173,10 +1216,74 @@
 									{:else}
 										<p class="text-[13px] text-muted">{t('ed.sampleFull', { value: f.example })}</p>
 									{/if}
-									<label class="flex items-center gap-2 text-sm">
-										<input type="checkbox" checked={!!f.multiline} onchange={(e) => (f.multiline = e.currentTarget.checked)} />
-										{t('ed.multiline')}
-									</label>
+									<div class="grid gap-1.5 text-sm">
+										<label class="flex items-center gap-2">
+											<input type="checkbox" checked={!!f.required} onchange={(e) => (f.required = e.currentTarget.checked || undefined)} />
+											{t('field.required')}
+										</label>
+										{#if !f.kind || f.kind === 'text'}
+											<label class="flex items-center gap-2">
+												<input type="checkbox" checked={!!f.multiline} onchange={(e) => (f.multiline = e.currentTarget.checked || undefined)} />
+												{t('ed.multiline')}
+											</label>
+										{/if}
+										{#if (!f.kind || f.kind === 'text' || f.kind === 'number') && /\d/.test(f.example)}
+											<label class="flex items-center gap-2" title={t('field.autoNumberHint')}>
+												<input type="checkbox" checked={!!f.autoNumber} onchange={(e) => (f.autoNumber = e.currentTarget.checked || undefined)} />
+												{t('field.autoNumber')}
+											</label>
+										{/if}
+									</div>
+									<div class="grid gap-2 rounded-[10px] border border-line bg-surface p-3">
+										<label>
+											<span class="label flex items-center gap-1.5"><Icon name="book" size={14} /> {t('field.directory')}</span>
+											<select
+												class="input h-10"
+												value={f.directory?.kind ?? ''}
+												onchange={(e) => {
+													const kind = e.currentTarget.value as EntryKind | '';
+													f.directory = kind
+														? {
+																kind,
+																role: f.directory?.role ?? (kind === 'person' ? t('field.dirRoleDefaultPerson') : t('field.dirRoleDefaultOrg')),
+																attr: f.directory && isAttrOf(kind, f.directory.attr) ? f.directory.attr : 'name'
+															}
+														: null;
+												}}
+											>
+												<option value="">{t('field.dirNone')}</option>
+												<option value="person">{t('field.dirPerson')}</option>
+												<option value="org">{t('field.dirOrg')}</option>
+											</select>
+										</label>
+										{#if f.directory}
+											{@const link = f.directory}
+											<div class="grid grid-cols-2 gap-2">
+												<label>
+													<span class="label">{t('field.dirRole')}</span>
+													<input
+														class="input h-10"
+														list="dir-roles"
+														value={link.role}
+														onchange={(e) => {
+															const role = e.currentTarget.value.trim();
+															if (role) f.directory = { ...link, role };
+															else e.currentTarget.value = link.role;
+														}}
+													/>
+												</label>
+												<label>
+													<span class="label">{t('field.dirAttr')}</span>
+													<select class="input h-10" value={link.attr} onchange={(e) => (f.directory = { ...link, attr: e.currentTarget.value as EntryAttr })}>
+														{#each ENTRY_ATTRS[link.kind] as a (a)}
+															<option value={a}>{t(attrKey(link.kind, a))}</option>
+														{/each}
+													</select>
+												</label>
+											</div>
+											<p class="text-[13px] text-muted">{t('field.dirRoleHint')}</p>
+										{/if}
+									</div>
 									{#if opts.length}
 										<div class="grid gap-2 rounded-[10px] border border-line bg-surface p-3">
 											<label>

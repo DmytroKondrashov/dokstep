@@ -1,14 +1,18 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type {
+	DirectoryEntry,
 	DocPreview,
+	EntryKind,
 	Mark,
 	Run,
 	Workflow,
 	WorkflowDefinition,
 	WorkflowSummary
 } from '#lib/types.js';
+import { UserError } from './errors.ts';
 
 /**
  * SQLite storage (built into Node ≥ 22). One file: `$DATA_DIR/dokstep.db` (default `./data`).
@@ -52,6 +56,13 @@ db.exec(`
 		updated_at TEXT NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS runs_workflow ON runs(workflow_id);
+	CREATE TABLE IF NOT EXISTS directory (
+		id TEXT PRIMARY KEY,
+		kind TEXT NOT NULL,
+		attrs TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	);
 `);
 
 /** Add columns; another process starting at the same moment may have added them already. */
@@ -335,13 +346,25 @@ export function getRun(id: string): Run | null {
 	return r ? toRun(r) : null;
 }
 
-export function createRun(workflowId: string, name: string): Run {
+export function createRun(
+	workflowId: string,
+	name: string,
+	values: Record<string, string> = {}
+): Run {
 	const id = newId();
 	const t = now();
 	db.prepare(
 		'INSERT INTO runs (id, workflow_id, name, "values", created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
-	).run(id, workflowId, name, '{}', t, t);
+	).run(id, workflowId, name, JSON.stringify(values), t, t);
 	return getRun(id)!;
+}
+
+/** Values of a process's cases, newest first (for numbering). */
+export function runValuesNewestFirst(workflowId: string): Record<string, string>[] {
+	const rows = db
+		.prepare('SELECT "values" FROM runs WHERE workflow_id = ? ORDER BY created_at DESC')
+		.all(workflowId) as Row[];
+	return rows.map((r) => JSON.parse(r.values as string));
 }
 
 /** Save a run's name and values; same `rev` rule as saveWorkflow. Returns `updatedAt`. */
@@ -362,4 +385,214 @@ export function saveRun(
 
 export function deleteRun(id: string) {
 	db.prepare('DELETE FROM runs WHERE id = ?').run(id);
+}
+
+/* ---------- backup ---------- */
+
+/**
+ * A complete, consistent copy of the database (processes, samples, cases): SQLite's
+ * `VACUUM INTO` writes a compact snapshot even while others are saving. Restoring = putting
+ * the file back as `$DATA_DIR/dokstep.db` while the server is stopped.
+ */
+export function backupDatabase(): Uint8Array {
+	const dir = mkdtempSync(join(tmpdir(), 'dokstep-backup-'));
+	const file = join(dir, 'dokstep.db');
+	try {
+		db.prepare('VACUUM INTO ?').run(file);
+		return new Uint8Array(readFileSync(file));
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+/* ---------- restore ---------- */
+
+/** Columns a backup must have; newer columns (rev, undo) are optional, so old backups work. */
+const REQUIRED: Record<'workflows' | 'documents' | 'runs', string[]> = {
+	workflows: ['id', 'name', 'definition', 'created_at', 'updated_at'],
+	documents: ['id', 'workflow_id', 'name', 'data', 'preview', 'created_at'],
+	runs: ['id', 'workflow_id', 'name', 'values', 'created_at', 'updated_at']
+};
+const TABLES = ['workflows', 'documents', 'runs'] as const;
+/** Tables newer versions added; a backup without them restores them as empty. */
+const OPTIONAL_TABLES = ['directory'] as const;
+/** Safety copies made before a restore, kept in `$DATA_DIR/backups`. */
+const KEEP_SAFETY_COPIES = 5;
+
+const columnsOf = (conn: DatabaseSync, table: string, schema = 'main') =>
+	(conn.prepare(`PRAGMA ${schema}.table_info(${table})`).all() as { name: string }[]).map(
+		(c) => c.name
+	);
+
+const parses = (v: unknown, check: (x: unknown) => boolean) => {
+	try {
+		return check(JSON.parse(String(v)));
+	} catch {
+		return false;
+	}
+};
+
+/** Every check a backup must pass before it may replace anything; returns its row counts. */
+function checkBackup(file: string): Record<(typeof TABLES)[number], number> {
+	let src: DatabaseSync;
+	try {
+		src = new DatabaseSync(file, { readOnly: true });
+	} catch {
+		throw new UserError('err.notBackup');
+	}
+	try {
+		const ok = (src.prepare('PRAGMA integrity_check').get() as Row | undefined)?.integrity_check;
+		if (ok !== 'ok') throw new UserError('err.backupDamaged');
+		for (const t of TABLES) {
+			const cols = columnsOf(src, t);
+			if (!REQUIRED[t].every((c) => cols.includes(c))) throw new UserError('err.notBackup');
+		}
+		const isObj = (x: unknown) => !!x && typeof x === 'object';
+		for (const r of src.prepare('SELECT definition FROM workflows').all() as Row[])
+			if (!parses(r.definition, (x) => isObj(x) && Array.isArray((x as WorkflowDefinition).steps)))
+				throw new UserError('err.backupDamaged');
+		for (const r of src.prepare('SELECT preview FROM documents').all() as Row[])
+			if (!parses(r.preview, (x) => isObj(x) && isObj((x as DocPreview).text)))
+				throw new UserError('err.backupDamaged');
+		for (const r of src.prepare('SELECT "values" FROM runs').all() as Row[])
+			if (!parses(r.values, isObj)) throw new UserError('err.backupDamaged');
+		return Object.fromEntries(
+			TABLES.map((t) => [
+				t,
+				(src.prepare(`SELECT count(*) AS n FROM ${t}`).get() as Row).n as number
+			])
+		) as Record<(typeof TABLES)[number], number>;
+	} finally {
+		src.close();
+	}
+}
+
+/** Copy the current data to `$DATA_DIR/backups/before-restore-<time>.db`; keep the newest few. */
+function safetyCopy(): string {
+	const dir = join(DATA_DIR, 'backups');
+	mkdirSync(dir, { recursive: true });
+	const name = `before-restore-${now().replace(/[:.]/g, '-')}.db`;
+	db.prepare('VACUUM INTO ?').run(join(dir, name));
+	const old = readdirSync(dir)
+		.filter((f) => f.startsWith('before-restore-') && f.endsWith('.db'))
+		.sort()
+		.reverse()
+		.slice(KEEP_SAFETY_COPIES);
+	for (const f of old) rmSync(join(dir, f), { force: true });
+	return join('backups', name);
+}
+
+/**
+ * Replace all data with a backup made by `backupDatabase` (any Dokstep version). The file is
+ * checked first; the current data is saved as a safety copy; the replacement is one
+ * transaction. Restored rows are stamped as changed now, so drafts that browsers still keep
+ * from before the restore are recognised as stale and dropped instead of overwriting it.
+ */
+export function restoreDatabase(data: Uint8Array): {
+	counts: Record<(typeof TABLES)[number], number>;
+	safetyCopy: string;
+} {
+	const header = new TextDecoder().decode(data.subarray(0, 15));
+	if (header !== 'SQLite format 3') throw new UserError('err.notBackup');
+
+	const dir = mkdtempSync(join(tmpdir(), 'dokstep-restore-'));
+	const file = join(dir, 'restore.db');
+	try {
+		writeFileSync(file, data);
+		const counts = checkBackup(file);
+		const safety = safetyCopy();
+
+		db.prepare('ATTACH DATABASE ? AS src').run(file);
+		try {
+			transaction(() => {
+				const t = now();
+				for (const table of OPTIONAL_TABLES) {
+					db.exec(`DELETE FROM main.${table}`);
+					const src = columnsOf(db, table, 'src');
+					if (!src.length) continue;
+					const cols = columnsOf(db, table)
+						.filter((c) => src.includes(c))
+						.map((c) => `"${c}"`)
+						.join(', ');
+					db.exec(`INSERT INTO main.${table} (${cols}) SELECT ${cols} FROM src.${table}`);
+				}
+				for (const table of [...TABLES].reverse()) db.exec(`DELETE FROM main.${table}`);
+				for (const table of TABLES) {
+					const src = columnsOf(db, table, 'src');
+					const cols = columnsOf(db, table)
+						.filter((c) => src.includes(c))
+						.map((c) => `"${c}"`)
+						.join(', ');
+					db.exec(`INSERT INTO main.${table} (${cols}) SELECT ${cols} FROM src.${table}`);
+				}
+				db.prepare('UPDATE workflows SET updated_at = ?').run(t);
+				db.prepare('UPDATE runs SET updated_at = ?').run(t);
+			});
+		} finally {
+			db.exec('DETACH DATABASE src');
+		}
+		return { counts, safetyCopy: safety };
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+/* ---------- directory ---------- */
+
+function toEntry(r: Row): DirectoryEntry {
+	return {
+		id: r.id as string,
+		kind: r.kind as EntryKind,
+		attrs: JSON.parse(r.attrs as string),
+		updatedAt: r.updated_at as string
+	};
+}
+
+const entryName = (e: DirectoryEntry) => (e.attrs.name ?? '').trim();
+
+export function listDirectory(): DirectoryEntry[] {
+	const rows = db.prepare('SELECT * FROM directory').all() as Row[];
+	return rows.map(toEntry).sort((a, b) => entryName(a).localeCompare(entryName(b)));
+}
+
+export function getEntry(id: string): DirectoryEntry | null {
+	const r = db.prepare('SELECT * FROM directory WHERE id = ?').get(id) as Row | undefined;
+	return r ? toEntry(r) : null;
+}
+
+/**
+ * Create or update an entry. Without an id, an entry of the same kind and name is updated
+ * (its other details merged), so «Save to directory» twice does not make duplicates.
+ */
+export function saveEntry(e: {
+	id?: string;
+	kind: EntryKind;
+	attrs: DirectoryEntry['attrs'];
+}): DirectoryEntry {
+	const t = now();
+	const name = (e.attrs.name ?? '').trim().toLowerCase();
+	const existing =
+		(e.id && getEntry(e.id)) ||
+		(!e.id && name
+			? listDirectory().find((x) => x.kind === e.kind && entryName(x).toLowerCase() === name)
+			: null);
+	if (existing) {
+		const attrs = e.id ? e.attrs : { ...existing.attrs, ...e.attrs };
+		db.prepare('UPDATE directory SET kind = ?, attrs = ?, updated_at = ? WHERE id = ?').run(
+			e.kind,
+			JSON.stringify(attrs),
+			t,
+			existing.id
+		);
+		return getEntry(existing.id)!;
+	}
+	const id = newId();
+	db.prepare(
+		'INSERT INTO directory (id, kind, attrs, created_at, updated_at) VALUES (?, ?, ?, ?, ?)'
+	).run(id, e.kind, JSON.stringify(e.attrs), t, t);
+	return getEntry(id)!;
+}
+
+export function deleteEntry(id: string) {
+	db.prepare('DELETE FROM directory WHERE id = ?').run(id);
 }

@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import type { Document, Element, Node } from '@xmldom/xmldom';
 import { type ParaChange, textEdits } from '#lib/editor.js';
-import { type Key, type Params, translate } from '#lib/i18n/translate.js';
+import { UserError } from '../errors.ts';
 import type { RunFormat } from '#lib/types.js';
 import { appendValue, replaceRange, splitAt } from './fill.ts';
 import {
@@ -223,18 +223,7 @@ function deleteRow(p: Element, paras: Element[]): { at: number; count: number } 
 
 /* ---------- operations on a .docx ---------- */
 
-/**
- * A problem to show to the user (not a bug). Carries an i18n key, so each endpoint can answer
- * in the requester's language; the plain message is the Ukrainian text (logs, tests).
- */
-export class UserError extends Error {
-	constructor(
-		readonly key: Key,
-		readonly params?: Params
-	) {
-		super(translate('uk', key, params));
-	}
-}
+export { UserError } from '../errors.ts';
 
 export type DocOp =
 	| { kind: 'split'; para: string; at: number }

@@ -4,12 +4,14 @@ import {
 	createWorkflow,
 	deleteRun,
 	deleteWorkflow,
+	getRun,
 	getWorkflow,
 	listRuns,
 	listWorkflows,
 	newId
 } from '#lib/server/db.js';
 import { createDemoWorkflow } from '#lib/server/demo.js';
+import { startValues } from '#lib/server/engine.js';
 import { LOCALES, translate } from '#lib/i18n/translate.js';
 import type { Step, Workflow } from '#lib/types.js';
 import type { Actions, PageServerLoad } from './$types';
@@ -78,7 +80,18 @@ export const actions: Actions = {
 		const name =
 			String(form.get('name') ?? '').trim() ||
 			`${wf.name} — ${new Date().toLocaleDateString(LOCALES[locals.lang])}`;
-		redirect(303, `/runs/${createRun(wf.id, name).id}`);
+		redirect(303, `/runs/${createRun(wf.id, name, startValues(wf)).id}`);
+	},
+	duplicateRun: async ({ request, locals }) => {
+		const source = getRun(String((await request.formData()).get('id')));
+		const wf = source && getWorkflow(source.workflowId);
+		if (!source || !wf) return fail(404, { error: translate(locals.lang, 'err.runNotFound') });
+		const copy = createRun(
+			wf.id,
+			translate(locals.lang, 'run.copyName', { name: source.name }),
+			startValues(wf, source.values)
+		);
+		redirect(303, `/runs/${copy.id}`);
 	},
 	deleteRun: async ({ request }) => {
 		deleteRun(String((await request.formData()).get('id')));

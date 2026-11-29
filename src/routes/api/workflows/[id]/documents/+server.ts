@@ -1,6 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { addDocument, getWorkflow } from '#lib/server/db.js';
 import { FORMATS, documentPreview, formatOf } from '#lib/server/documents.js';
+import { conversionHint } from '#lib/fileFormats.js';
 import { translate } from '#lib/i18n/translate.js';
 import type { DocPreview } from '#lib/types.js';
 import type { RequestHandler } from './$types';
@@ -15,7 +16,14 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	const out = [];
 	for (const file of files) {
 		const format = formatOf(file.name);
-		if (!format) error(400, translate(locals.lang, 'err.unsupportedFile', { name: file.name }));
+		if (!format)
+			error(
+				400,
+				translate(locals.lang, 'err.unsupportedFile', {
+					name: file.name,
+					hint: translate(locals.lang, conversionHint(file.name) ?? 'conv.other')
+				})
+			);
 		const data = new Uint8Array(await file.arrayBuffer());
 		let preview: DocPreview;
 		try {

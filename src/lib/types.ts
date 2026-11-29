@@ -53,8 +53,20 @@ export interface Transform {
 export interface Field {
 	id: string;
 	label: string;
-	/** `gender`: chosen from a list when generating (stored as m / f / x). Default: text. */
-	kind?: 'text' | 'gender';
+	/**
+	 * `date`: calendar + check; `number`: must be a number; `gender`: chosen from a list
+	 * (stored as m / f / x). Default: free text.
+	 */
+	kind?: 'text' | 'date' | 'number' | 'gender';
+	/** Generating warns while it is empty. */
+	required?: boolean;
+	/** New and duplicated cases get the next number: «45-к» → «46-к». */
+	autoNumber?: boolean;
+	/**
+	 * Filled from the directory: all fields with the same `role` (e.g. «Директор») are filled
+	 * together from one picked entry, each with its attribute.
+	 */
+	directory?: DirectoryLink | null;
 	/** The text the field had in the example document; a placeholder hint when generating. */
 	example: string;
 	multiline?: boolean;
@@ -74,6 +86,30 @@ export interface Mark {
 }
 
 export type DocFormat = 'docx' | 'txt';
+
+/* ---------- directory (people and organisations) ---------- */
+
+export type EntryKind = 'person' | 'org';
+export const ENTRY_ATTRS = {
+	person: ['name', 'position', 'rank', 'address', 'phone', 'idCode', 'email'],
+	org: ['name', 'code', 'address', 'head', 'phone', 'email']
+} as const;
+export type EntryAttr = (typeof ENTRY_ATTRS)[EntryKind][number];
+
+export interface DirectoryEntry {
+	id: string;
+	kind: EntryKind;
+	/** Values by attribute; `name` is what the entry is listed by. */
+	attrs: Partial<Record<EntryAttr, string>>;
+	updatedAt: string;
+}
+
+export interface DirectoryLink {
+	kind: EntryKind;
+	/** Free label grouping fields of one entry, e.g. «Директор», «Працівник». */
+	role: string;
+	attr: EntryAttr;
+}
 
 /** Character formatting the in-app editor can set (on a .docx). */
 export interface RunFormat {
