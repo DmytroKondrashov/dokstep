@@ -14,6 +14,7 @@ import {
 import { getDocument, getWorkflow, saveDocumentEdit, undoDocumentEdit } from '#lib/server/db.js';
 import { UserError } from '#lib/server/docx/edit.js';
 import { documentOperation, documentPreview, editDocumentText } from '#lib/server/documents.js';
+import { translate } from '#lib/i18n/translate.js';
 import type { DocPreview, Mark, RunFormat } from '#lib/types.js';
 import type { RequestHandler } from './$types';
 
@@ -54,23 +55,25 @@ function matchesChange(a: DocPreview, b: DocPreview, c: ParaChange): boolean {
  * moved marks are then stored together (one transaction, one undo level).
  * → { preview, marks, dropped, canUndo, focus? }
  */
-export const POST: RequestHandler = async ({ params, request }) => {
+export const POST: RequestHandler = async ({ params, request, locals }) => {
 	const wf = getWorkflow(params.id);
 	const doc = getDocument(params.docId);
-	if (!wf || !doc || doc.workflowId !== wf.id) error(404, 'Документ не знайдено');
+	if (!wf || !doc || doc.workflowId !== wf.id)
+		error(404, translate(locals.lang, 'err.docNotFound'));
 	const stepDoc = wf.steps.flatMap((s) => s.docs).find((d) => d.id === params.docId);
-	if (!stepDoc) error(409, 'Документ ще не збережено в кроці — спробуйте за мить');
+	if (!stepDoc) error(409, translate(locals.lang, 'err.docNotSaved'));
 	const format = stepDoc.format ?? 'docx';
 	const body = (await request.json()) as Body;
 
 	if (body.action === 'undo') {
 		const r = undoDocumentEdit(wf, params.docId);
-		if (!r) error(409, 'Немає змін, які можна скасувати');
+		if (!r) error(409, translate(locals.lang, 'err.nothingToUndo'));
 		return json({ ...r, dropped: 0, canUndo: false });
 	}
 
 	const para = String(body.para ?? '');
-	if (doc.preview.text[para] === undefined) error(400, 'Абзац не знайдено');
+	if (doc.preview.text[para] === undefined)
+		error(400, translate(locals.lang, 'err.paragraphNotFound'));
 	const { part, index } = keyParts(para);
 
 	let data = doc.data;
@@ -83,8 +86,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		// 1. the paragraph's new text (what was typed before Enter, Backspace, a format button…)
 		const text = 'text' in body && typeof body.text === 'string' ? body.text : undefined;
 		if (text !== undefined && text !== preview.text[para]) {
-			if (format === 'txt' && /[\r\n]/.test(text))
-				throw new UserError('Рядок .txt не може містити перенесень рядка');
+			if (format === 'txt' && /[\r\n]/.test(text)) throw new UserError('err.txtLineBreak');
 			const edits = textEdits(preview.text[para], text);
 			data = await editDocumentText(format, data, para, text);
 			const next = await documentPreview(format, data);
@@ -99,7 +101,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		if (body.action !== 'edit') {
 			const first = body.action === 'merge' && body.with === 'prev' ? keyOf(part, index - 1) : para;
 			if (body.action === 'merge' && body.with === 'prev' && index === 0)
-				throw new UserError('Це перший абзац');
+				throw new UserError('err.firstParagraph');
 			const op =
 				body.action === 'split'
 					? { kind: 'split' as const, para, at: Number(body.at) }
@@ -140,9 +142,9 @@ export const POST: RequestHandler = async ({ params, request }) => {
 			preview = next;
 		}
 	} catch (e) {
-		if (e instanceof UserError) error(400, e.message);
+		if (e instanceof UserError) error(400, translate(locals.lang, e.key, e.params));
 		console.error('Document edit failed:', e);
-		error(500, 'Не вдалося змінити документ');
+		error(500, translate(locals.lang, 'err.editFailed'));
 	}
 
 	if (data === doc.data) return json({ preview, marks, dropped: 0, canUndo: doc.canUndo, focus });

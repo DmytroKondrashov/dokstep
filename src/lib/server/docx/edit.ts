@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import type { Document, Element, Node } from '@xmldom/xmldom';
 import { type ParaChange, textEdits } from '#lib/editor.js';
+import { type Key, type Params, translate } from '#lib/i18n/translate.js';
 import type { RunFormat } from '#lib/types.js';
 import { appendValue, replaceRange, splitAt } from './fill.ts';
 import {
@@ -199,7 +200,7 @@ function indexesIn(paras: Element[], el: Element): number[] {
 /** Copy the row holding `p` below it, without text (formatting and cell layout kept). */
 function addRowAfter(p: Element, paras: Element[]): { at: number; count: number } {
 	const tr = closestEl(p, 'w:tr');
-	if (!tr) throw new UserError('Абзац не в таблиці');
+	if (!tr) throw new UserError('err.notInTable');
 	const clone = tr.cloneNode(true) as Element;
 	for (const t of ['w:t', 'w:tab', 'w:br', 'w:cr', 'w:noBreakHyphen', 'w:drawing', 'w:pict'])
 		for (const n of Array.from(clone.getElementsByTagName(t))) n.parentNode!.removeChild(n);
@@ -212,10 +213,9 @@ function addRowAfter(p: Element, paras: Element[]): { at: number; count: number 
 
 function deleteRow(p: Element, paras: Element[]): { at: number; count: number } {
 	const tr = closestEl(p, 'w:tr');
-	if (!tr) throw new UserError('Абзац не в таблиці');
+	if (!tr) throw new UserError('err.notInTable');
 	const rows = childElements(tr.parentNode!).filter((c) => c.nodeName === 'w:tr');
-	if (rows.length < 2)
-		throw new UserError('Це останній рядок таблиці — таблицю можна видалити у Word');
+	if (rows.length < 2) throw new UserError('err.lastRow');
 	const own = indexesIn(paras, tr);
 	tr.parentNode!.removeChild(tr);
 	return { at: own[0], count: own.length };
@@ -223,8 +223,18 @@ function deleteRow(p: Element, paras: Element[]): { at: number; count: number } 
 
 /* ---------- operations on a .docx ---------- */
 
-/** A problem the user should see as is (not a bug). */
-export class UserError extends Error {}
+/**
+ * A problem to show to the user (not a bug). Carries an i18n key, so each endpoint can answer
+ * in the requester's language; the plain message is the Ukrainian text (logs, tests).
+ */
+export class UserError extends Error {
+	constructor(
+		readonly key: Key,
+		readonly params?: Params
+	) {
+		super(translate('uk', key, params));
+	}
+}
 
 export type DocOp =
 	| { kind: 'split'; para: string; at: number }
@@ -242,27 +252,26 @@ export async function docxOperation(
 	const { part, index } = splitKey(op.para);
 	const zip = await JSZip.loadAsync(data);
 	const file = zip.file(part);
-	if (!file) throw new UserError('Частину документа не знайдено');
+	if (!file) throw new UserError('err.partNotFound');
 	const doc = parseXml(await file.async('string'));
 	const paras = listParagraphs(doc);
 	const p = paras[index];
-	if (!p) throw new UserError('Абзац не знайдено');
+	if (!p) throw new UserError('err.paragraphNotFound');
 	const texts = paras.map(paragraphText);
 	let change: ParaChange | null = null;
 
 	switch (op.kind) {
 		case 'split': {
 			const t = texts[index];
-			if (op.at < 0 || op.at > t.length) throw new UserError('Невірна позиція');
+			if (op.at < 0 || op.at > t.length) throw new UserError('err.badPosition');
 			splitParagraph(doc, p, op.at);
 			change = { part, at: index, removed: 1, inserted: [t.slice(0, op.at), t.slice(op.at)] };
 			break;
 		}
 		case 'merge': {
 			const q = paras[index + 1];
-			if (!q) throw new UserError('Це останній абзац');
-			if (q.parentNode !== p.parentNode)
-				throw new UserError('Абзаци в різних клітинках таблиці (чи поза нею) не об’єднуються');
+			if (!q) throw new UserError('err.lastParagraph');
+			if (q.parentNode !== p.parentNode) throw new UserError('err.mergeAcrossCells');
 			mergeParagraphs(p, q);
 			change = { part, at: index, removed: 2, inserted: [texts[index] + texts[index + 1]] };
 			break;

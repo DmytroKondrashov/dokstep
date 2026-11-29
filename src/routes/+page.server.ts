@@ -6,9 +6,11 @@ import {
 	deleteWorkflow,
 	getWorkflow,
 	listRuns,
-	listWorkflows
+	listWorkflows,
+	newId
 } from '#lib/server/db.js';
 import { createDemoWorkflow } from '#lib/server/demo.js';
+import { LOCALES, translate } from '#lib/i18n/translate.js';
 import type { Step, Workflow } from '#lib/types.js';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -51,24 +53,31 @@ export const load: PageServerLoad = () => {
 };
 
 export const actions: Actions = {
-	createWorkflow: async ({ request }) => {
+	createWorkflow: async ({ request, locals }) => {
 		const name = String((await request.formData()).get('name') ?? '').trim();
-		if (!name) return fail(400, { error: 'Вкажіть назву процесу' });
-		redirect(303, `/workflows/${createWorkflow(name).id}`);
+		if (!name) return fail(400, { error: translate(locals.lang, 'err.workflowName') });
+		const firstStep = {
+			id: newId(),
+			name: translate(locals.lang, 'common.step', { n: 1 }),
+			docs: [],
+			fields: [],
+			marks: []
+		};
+		redirect(303, `/workflows/${createWorkflow(name, '', { steps: [firstStep] }).id}`);
 	},
-	createDemo: async () => {
-		redirect(303, `/workflows/${await createDemoWorkflow()}`);
+	createDemo: async ({ locals }) => {
+		redirect(303, `/workflows/${await createDemoWorkflow(locals.lang)}`);
 	},
 	deleteWorkflow: async ({ request }) => {
 		deleteWorkflow(String((await request.formData()).get('id')));
 	},
-	createRun: async ({ request }) => {
+	createRun: async ({ request, locals }) => {
 		const form = await request.formData();
 		const wf = getWorkflow(String(form.get('workflowId')));
-		if (!wf) return fail(404, { error: 'Процес не знайдено' });
+		if (!wf) return fail(404, { error: translate(locals.lang, 'err.workflowNotFound') });
 		const name =
 			String(form.get('name') ?? '').trim() ||
-			`${wf.name} — ${new Date().toLocaleDateString('uk-UA')}`;
+			`${wf.name} — ${new Date().toLocaleDateString(LOCALES[locals.lang])}`;
 		redirect(303, `/runs/${createRun(wf.id, name).id}`);
 	},
 	deleteRun: async ({ request }) => {

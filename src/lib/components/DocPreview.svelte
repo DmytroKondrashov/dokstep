@@ -29,6 +29,7 @@
 <script lang="ts">
 	import type { DocPreview, PreviewBlock, PreviewParagraph, PreviewRun } from '#lib/types.js';
 	import type { Snippet } from 'svelte';
+	import { useI18n } from '#lib/i18n/index.js';
 	import Icon from './Icon.svelte';
 
 	interface Props {
@@ -188,7 +189,7 @@
 		// a triple click ends at offset 0 of the next paragraph
 		if (b.key !== a.key && b.off === 0) b = { key: a.key, off: text.length };
 		if (b.key !== a.key) {
-			onerror?.('Виділіть фрагмент у межах одного абзацу.');
+			onerror?.(t('preview.oneParagraph'));
 			return;
 		}
 		let start = Math.min(a.off, b.off);
@@ -233,7 +234,8 @@
 	/** Column width of the sheet: the page's text width plus the paper margins. */
 	const sheetWidth = $derived(`${Math.round((preview.pageWidth ?? 482) * (4 / 3)) + 112}px`);
 
-	const LABEL = { header: 'Верхній колонтитул', footer: 'Нижній колонтитул', footnotes: 'Виноски', body: '' };
+	const { t } = useI18n();
+	const LABEL = { header: 'preview.header', footer: 'preview.footer', footnotes: 'preview.footnotes' } as const;
 </script>
 
 {#snippet paragraph(p: PreviewParagraph)}
@@ -274,7 +276,7 @@
 		onclick={(e) => onnote(e, n.id)}
 	>
 		{#if n.kind === 'own'}<Icon name="pencil" size={13} stroke={2.2} />{:else if n.kind === 'inherited'}<Icon name="link" size={13} stroke={2.2} />{:else}<Icon name="sparkle" size={13} />{/if}
-		<span class="truncate">{#if n.kind === 'hint'}Підказка: {/if}<b class="font-semibold">{n.label}</b>{#if n.detail}&nbsp;· {n.detail}{/if}</span>
+		<span class="truncate">{#if n.kind === 'hint'}{t('preview.hint')}{/if}<b class="font-semibold">{n.label}</b>{#if n.detail}&nbsp;· {n.detail}{/if}</span>
 	</button>
 {/snippet}
 
@@ -282,7 +284,7 @@
 <div bind:this={root} class="docx" class:plain={preview.plain} class:edit-mode={editMode} {onmouseup} {onclick}>
 	{#each preview.parts as part (part.name)}
 		{#if part.kind !== 'body'}
-			<div class="part-label" style:max-width={sheetWidth}>{LABEL[part.kind]}</div>
+			<div class="part-label" style:max-width={sheetWidth}>{t(LABEL[part.kind as keyof typeof LABEL])}</div>
 		{/if}
 		{@const rows = part.blocks.length + 2}
 		<div

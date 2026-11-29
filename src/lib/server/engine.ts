@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { parseAmount } from '#lib/numwords.js';
 import {
 	CASES,
 	DATE_FORMATS,
@@ -9,6 +10,7 @@ import {
 	parseName
 } from '#lib/transform.js';
 import type {
+	Currency,
 	DocPreview,
 	Field,
 	Mark,
@@ -145,17 +147,41 @@ async function variants(example: string): Promise<{ text: string; transform?: Tr
 		if (text) out.push({ text, transform: cleanTransform(t) });
 	};
 	if (example !== example.toUpperCase()) await add({ letter: 'upper' });
-	if (parseName(example)) {
+	const name = parseName(example);
+	if (name && /[А-Яа-яІіЇїЄєҐґ]/.test(example)) {
+		// Ukrainian name: every case × every format
 		for (const c of CASES)
 			for (const nf of NAME_FORMATS) {
 				if (c.id === 'nom' && nf.id === 'full') continue;
 				await add({ case: c.id, nameFormat: nf.id });
 			}
+	} else if (name) {
+		// English name: formats and the possessive
+		for (const nf of NAME_FORMATS) {
+			if (nf.id !== 'full') await add({ nameFormat: nf.id });
+			await add({ nameFormat: nf.id, possessive: true });
+		}
 	} else if (parseDate(example)) {
 		for (const df of DATE_FORMATS) await add({ dateFormat: df.id });
+	} else if (parseAmount(example)) {
+		// amounts written in words, with the currency the example shows (if any)
+		const currency = currencyOf(example);
+		for (const words of ['en', 'uk'] as const) {
+			await add({ words });
+			if (currency) await add({ words, currency });
+		}
 	}
 	// first transform that produces a given text wins
 	return [...new Map(out.reverse().map((v) => [v.text, v])).values()].reverse();
+}
+
+/** The currency an amount is written with: £41,500 → GBP, 18 000 грн → UAH. */
+function currencyOf(s: string): Currency | undefined {
+	if (/£|GBP/i.test(s)) return 'GBP';
+	if (/\$|USD|долар/i.test(s)) return 'USD';
+	if (/€|EUR|євро/i.test(s)) return 'EUR';
+	if (/₴|UAH|грн|гривн/i.test(s)) return 'UAH';
+	return undefined;
 }
 
 const isWordChar = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.test(ch);

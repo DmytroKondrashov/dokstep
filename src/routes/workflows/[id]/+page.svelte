@@ -29,7 +29,8 @@
 		removeStep,
 		uid
 	} from '#lib/editor.js';
-	import { describeTransform } from '#lib/transform.js';
+	import { useI18n } from '#lib/i18n/index.js';
+	import { describeTransform, parseGender } from '#lib/transform.js';
 	import type {
 		DocFormat,
 		DocPreview as Preview,
@@ -46,6 +47,7 @@
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+	const { t } = useI18n();
 
 	type Def = { name: string; description: string; steps: Step[] };
 
@@ -104,7 +106,7 @@
 		save.flush();
 	});
 	onMount(() => {
-		if (draft) say('Відновлено зміни, які не встигли зберегтися на сервері.');
+		if (draft) say(t('ed.restoredDraft'));
 	});
 
 	/* ---------- suggestions ---------- */
@@ -183,7 +185,7 @@
 				editMode = true;
 				editingKey = saved.para;
 				editText = saved.text;
-				say('Відновлено незбережене редагування тексту.');
+				say(t('ed.restoredParagraph'));
 				return;
 			}
 	});
@@ -228,15 +230,7 @@
 		| { action: 'merge'; para: string; text?: string; with: 'prev' | 'next' }
 		| { action: 'format'; para: string; start: number; end: number; set: RunFormat };
 
-	const DONE: Record<DocAction['action'], string> = {
-		edit: 'Текст змінено.',
-		split: 'Абзац розділено.',
-		merge: 'Абзаци об’єднано.',
-		delete: 'Абзац видалено.',
-		format: 'Форматування змінено.',
-		addRow: 'Рядок додано.',
-		deleteRow: 'Рядок видалено.'
-	};
+	const done = (action: DocAction['action']) => t(`ed.done.${action}`);
 
 	/**
 	 * Run a change of the open document on the server (it stores the document and the moved
@@ -251,8 +245,7 @@
 		try {
 			// the server moves marks in its copy of the step: it must have ours first
 			await save.flush();
-			if (save.pending)
-				throw new Error('Сервер недоступний. Текст не втрачено — спробуйте ще раз за мить.');
+			if (save.pending) throw new Error(t('ed.serverDownText'));
 			const r = await api<EditResult & { focus?: { para: string; at: number } | null }>(
 				`/api/workflows/${workflowId}/documents/${id}`,
 				'POST',
@@ -265,9 +258,9 @@
 			if (!quiet || r.dropped)
 				say(
 					r.dropped
-						? `${DONE[body.action]} Знято позначок: ${r.dropped} — їх текст змінено лише частково або видалено.`
-						: DONE[body.action],
-					{ label: 'Скасувати', run: () => undoEdit(id) }
+						? t('ed.droppedMarks', { done: done(body.action), n: r.dropped })
+						: done(body.action),
+					{ label: t('ed.undo'), run: () => undoEdit(id) }
 				);
 			return true;
 		} catch (e) {
@@ -298,7 +291,7 @@
 			});
 			applyEdit(id, r);
 			if (editingKey && doc?.id === id) cancelEdit();
-			say('Останню зміну скасовано.');
+			say(t('ed.undone'));
 		} catch (e) {
 			say((e as Error).message);
 		}
@@ -417,7 +410,7 @@
 		replacing = true;
 		try {
 			await save.flush();
-			if (save.pending) throw new Error('Сервер недоступний — спробуйте ще раз за мить.');
+			if (save.pending) throw new Error(t('ed.serverDown'));
 			const fd = new FormData();
 			fd.append('file', file);
 			const r = await api<EditResult>(
@@ -428,9 +421,10 @@
 			editingKey = null;
 			applyEdit(id, r);
 			say(
-				`Файл замінено. Позначок перенесено: ${r.marks.length}` +
-					(r.dropped ? `, не знайдено в новій версії: ${r.dropped} (зняті).` : '.'),
-				{ label: 'Скасувати', run: () => undoEdit(id) }
+				r.dropped
+					? t('ed.replacedLost', { n: r.marks.length, lost: r.dropped })
+					: t('ed.replaced', { n: r.marks.length }),
+				{ label: t('ed.undo'), run: () => undoEdit(id) }
 			);
 		} catch (e) {
 			say((e as Error).message);
@@ -454,7 +448,7 @@
 	function addStep() {
 		wf.steps.push({
 			id: uid(),
-			name: `Крок ${wf.steps.length + 1}`,
+			name: t('ed.newStepName', { n: wf.steps.length + 1 }),
 			docs: [],
 			fields: [],
 			marks: []
@@ -470,12 +464,7 @@
 	}
 	function deleteStep(i: number) {
 		const s = wf.steps[i];
-		if (
-			!confirm(
-				`Видалити крок «${s.name}» з документами та полями? Поля цього кроку зникнуть і з наступних кроків.`
-			)
-		)
-			return;
+		if (!confirm(t('ed.confirmDeleteStep', { name: s.name }))) return;
 		removeStep(wf.steps, i);
 		selectStep(Math.max(0, Math.min(stepIndex, wf.steps.length - 1)));
 	}
@@ -485,7 +474,7 @@
 	let dragOver = $state(false);
 	async function upload(files: FileList | File[] | null) {
 		const list = [...(files ?? [])].filter((f) => /\.(docx|txt)$/i.test(f.name));
-		if (!list.length) return say('Підтримуються файли .docx і .txt');
+		if (!list.length) return say(t('ed.formatsOnly'));
 		const fd = new FormData();
 		for (const f of list) fd.append('files', f);
 		uploading = true;
@@ -508,7 +497,14 @@
 	}
 	function deleteDoc(d: StepDoc) {
 		const n = step.marks.filter((m) => m.docId === d.id).length;
-		if (!confirm(`Видалити документ «${d.name}»${n ? ` і ${n} позначок у ньому` : ''}?`)) return;
+		if (
+			!confirm(
+				n
+					? t('ed.confirmDeleteDocMarks', { name: d.name, n })
+					: t('ed.confirmDeleteDoc', { name: d.name })
+			)
+		)
+			return;
 		removeDoc(step, d.id);
 		docId = null;
 	}
@@ -548,7 +544,7 @@
 			return;
 		}
 		const range = { docId: doc.id, para: s.para, start: s.start, end: s.end };
-		if (overlapsMark(step.marks, range)) return say('Фрагмент перетинається з наявною позначкою.');
+		if (overlapsMark(step.marks, range)) return say(t('ed.overlap'));
 		const occurrences = withSelf(findOccurrences(step, previews, s.text), range);
 		popover = { kind: 'new', range, text: s.text, rect: s.rect, occurrences };
 	}
@@ -633,13 +629,20 @@
 		}
 	}
 
+	/** A field with no mark yet (e.g. «Стать»), opened for editing. */
+	function addField() {
+		const id = uid();
+		step.fields.push({ id, label: t('ed.newFieldLabel'), example: '' });
+		expandedField = id;
+	}
+
 	function deleteField(fieldId: string) {
 		const usedLater = wf.steps
 			.slice(stepIndex + 1)
 			.some((s) => s.marks.some((m) => m.fieldId === fieldId));
 		const msg = usedLater
-			? `Поле «${labelOf(fieldId)}» використовується в наступних кроках. Видалити разом з усіма позначками?`
-			: `Видалити поле «${labelOf(fieldId)}» і його позначки?`;
+			? t('ed.confirmDeleteFieldUsed', { name: labelOf(fieldId) })
+			: t('ed.confirmDeleteField', { name: labelOf(fieldId) });
 		if (!confirm(msg)) return;
 		removeField(wf.steps, fieldId);
 		if (activeField === fieldId) activeField = null;
@@ -655,13 +658,13 @@
 		};
 		for (const m of step.marks) {
 			if (m.docId !== doc.id) continue;
-			const t = describeTransform(m.transform);
+			const d = describeTransform(t, m.transform);
 			push(m.para, {
 				id: m.id,
 				start: m.start,
 				end: m.end,
 				kind: ownIds.has(m.fieldId) ? 'own' : 'inherited',
-				title: `${labelOf(m.fieldId)}${t ? ` (${t})` : ''}`
+				title: `${labelOf(m.fieldId)}${d ? ` (${d})` : ''}`
 			});
 		}
 		for (const [si, s] of suggestions.entries())
@@ -672,7 +675,7 @@
 						start: o.start,
 						end: o.end,
 						kind: 'hint',
-						title: `Підказка: ${labelOf(s.fieldId)}`
+						title: t('ed.hintTitle', { name: labelOf(s.fieldId) })
 					});
 		return out;
 	});
@@ -706,7 +709,7 @@
 		for (const m of sorted) {
 			const own = ownIds.has(m.fieldId);
 			const f = fieldLocation(wf.steps, m.fieldId)?.field;
-			const detail = [own && f?.defaultFrom ? 'авто' : '', describeTransform(m.transform)]
+			const detail = [own && f?.defaultFrom ? t('ed.auto') : '', describeTransform(t, m.transform)]
 				.filter(Boolean)
 				.join(' · ');
 			push(m.para, {
@@ -728,17 +731,6 @@
 	let expandedField = $state<string | null>(null);
 	const ownCount = (i: number) => wf.steps[i].fields.length;
 	const inheritedCount = (i: number) => inheritedFields(wf.steps, i).length;
-	const plural = (n: number, one: string, few: string, many: string) => {
-		const m10 = n % 10;
-		const m100 = n % 100;
-		const w =
-			m10 === 1 && m100 !== 11
-				? one
-				: m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)
-					? few
-					: many;
-		return `${n} ${w}`;
-	};
 
 	/** File-name pattern split into text and `{Field}` tokens, for the pill view. */
 	const nameParts = $derived(
@@ -761,19 +753,19 @@
 	}
 </script>
 
-<AppHeader crumbs={[{ href: '/', label: 'Процеси' }]}>
+<AppHeader crumbs={[{ href: '/', label: t('nav.processes') }]}>
 	{#snippet title()}
 		<input
 			class="h-9 w-[min(28rem,60vw)] rounded-lg border border-transparent bg-transparent px-2 text-[17px] font-semibold hover:border-line focus:border-accent focus:bg-surface"
 			bind:value={wf.name}
-			aria-label="Назва процесу"
+			aria-label={t('ed.workflowName')}
 		/>
 	{/snippet}
 	{#snippet actions()}
 		<SaveStatus state={save.state} />
 		{#if data.runs.length}
 			<details class="relative">
-				<summary class="btn btn-sm list-none">Справи · {data.runs.length}</summary>
+				<summary class="btn btn-sm list-none">{t('ed.runs', { n: data.runs.length })}</summary>
 				<ul class="card absolute right-0 z-40 mt-1 max-h-80 w-72 overflow-auto p-1 shadow-lg">
 					{#each data.runs as r (r.id)}
 						<li>
@@ -786,13 +778,13 @@
 		<form bind:this={runForm} method="POST" action="/?/createRun">
 			<input type="hidden" name="workflowId" value={workflowId} />
 			<button type="button" class="btn btn-primary" onclick={startRun}>
-				Сформувати документи <Icon name="arrow" size={18} stroke={2.2} />
+				{t('ed.generate')} <Icon name="arrow" size={18} stroke={2.2} />
 			</button>
 		</form>
 	{/snippet}
 </AppHeader>
 
-<section aria-label="Кроки процесу" class="border-b border-line bg-surface">
+<section aria-label={t('ed.steps')} class="border-b border-line bg-surface">
 	<ol class="flex items-stretch gap-2.5 overflow-x-auto px-6 py-3.5">
 		{#each wf.steps as s, i (s.id)}
 			<li class="flex items-center gap-2.5">
@@ -811,7 +803,7 @@
 					<span class="flex min-w-0 flex-col leading-tight">
 						<span class="max-w-48 truncate text-sm font-semibold">{s.name}</span>
 						<span class="text-[13px] text-muted">
-							{plural(s.docs.length, 'документ', 'документи', 'документів')} · {plural(ownCount(i), 'поле', 'поля', 'полів')}{#if i > 0 && inheritedCount(i)}&nbsp;· +{inheritedCount(i)} з попер.{/if}
+							{t('count.docs', { n: s.docs.length })} · {t('count.fields', { n: ownCount(i) })}{#if i > 0 && inheritedCount(i)}&nbsp;· {t('ed.fromEarlier', { n: inheritedCount(i) })}{/if}
 						</span>
 					</span>
 				</button>
@@ -820,7 +812,7 @@
 		{/each}
 		<li class="ml-1 flex items-center">
 			<button class="btn h-[54px] rounded-xl border-[1.5px] border-dashed border-[#b8c0cc] bg-transparent text-muted" onclick={addStep}>
-				<Icon name="plus" /> Крок
+				<Icon name="plus" /> {t('ed.addStep')}
 			</button>
 		</li>
 	</ol>
@@ -828,23 +820,23 @@
 
 {#if step}
 	<div class="flex flex-wrap items-start gap-6 px-6 pt-5 pb-12">
-		<section aria-label="Документ кроку" class="min-w-0 flex-[999_1_720px]">
+		<section aria-label={t('ed.stepDoc')} class="min-w-0 flex-[999_1_720px]">
 			<div class="mb-4 flex flex-wrap items-center gap-2">
-				<span class="text-[13px] font-semibold text-muted">Крок {stepIndex + 1}</span>
-				<input class="input h-10 max-w-sm flex-1 font-semibold" bind:value={step.name} aria-label="Назва кроку" />
-				<button class="btn btn-sm btn-icon" aria-label="Перемістити крок раніше" disabled={stepIndex === 0} onclick={() => moveStep(stepIndex, -1)}>
+				<span class="text-[13px] font-semibold text-muted">{t('common.step', { n: stepIndex + 1 })}</span>
+				<input class="input h-10 max-w-sm flex-1 font-semibold" bind:value={step.name} aria-label={t('ed.stepName')} />
+				<button class="btn btn-sm btn-icon" aria-label={t('ed.moveEarlier')} disabled={stepIndex === 0} onclick={() => moveStep(stepIndex, -1)}>
 					<Icon name="chevron-left" />
 				</button>
-				<button class="btn btn-sm btn-icon" aria-label="Перемістити крок пізніше" disabled={stepIndex === wf.steps.length - 1} onclick={() => moveStep(stepIndex, 1)}>
+				<button class="btn btn-sm btn-icon" aria-label={t('ed.moveLater')} disabled={stepIndex === wf.steps.length - 1} onclick={() => moveStep(stepIndex, 1)}>
 					<Icon name="chevron" />
 				</button>
 				<button class="btn btn-sm btn-danger" disabled={wf.steps.length < 2} onclick={() => deleteStep(stepIndex)}>
-					<Icon name="trash" /> Видалити крок
+					<Icon name="trash" /> {t('ed.deleteStep')}
 				</button>
 			</div>
 
 			<div class="mb-3.5 flex flex-wrap items-center gap-3">
-				<div class="segmented" role="tablist" aria-label="Документи кроку">
+				<div class="segmented" role="tablist" aria-label={t('ed.stepDocs')}>
 					{#each step.docs as d (d.id)}
 						<button role="tab" aria-selected={d.id === doc?.id} class="max-w-56 truncate" title={d.name} onclick={() => {
 								docId = d.id;
@@ -855,7 +847,7 @@
 					{/each}
 					<label class="flex h-9 cursor-pointer items-center gap-1 rounded-[7px] px-3 text-sm font-semibold text-muted hover:text-ink">
 						<Icon name="plus" size={15} />
-						{uploading ? 'Завантаження…' : 'Документ'}
+						{t(uploading ? 'ed.uploading' : 'ed.addDoc')}
 						<input
 							type="file"
 							accept=".docx,.txt"
@@ -879,32 +871,32 @@
 							popover = null;
 						}}
 					>
-						<Icon name="pencil" /> {editMode ? 'Готово' : 'Редагувати текст'}
+						<Icon name="pencil" /> {t(editMode ? 'common.done' : 'ed.editText')}
 					</button>
 					{#if undoable.includes(doc.id)}
-						<button class="btn btn-sm btn-ghost" onclick={() => undoEdit(doc.id)}>Скасувати останню зміну</button>
+						<button class="btn btn-sm btn-ghost" onclick={() => undoEdit(doc.id)}>{t('ed.undoLast')}</button>
 					{/if}
 				{/if}
 				<div class="flex-1"></div>
-				<ul aria-label="Позначення" class="flex flex-wrap gap-3.5 text-[13px] text-muted">
-					<li class="flex items-center gap-1.5"><span class="h-3 w-4 rounded-sm bg-own shadow-[inset_0_-2px_0_var(--color-own-line)]"></span>вводиться тут</li>
-					<li class="flex items-center gap-1.5"><span class="h-3 w-4 rounded-sm bg-inh shadow-[inset_0_-2px_0_var(--color-inh-line)]"></span>з попереднього кроку</li>
-					<li class="flex items-center gap-1.5"><span class="w-4 border-t-2 border-dashed border-hint"></span>підказка</li>
+				<ul aria-label={t('ed.legend')} class="flex flex-wrap gap-3.5 text-[13px] text-muted">
+					<li class="flex items-center gap-1.5"><span class="h-3 w-4 rounded-sm bg-own shadow-[inset_0_-2px_0_var(--color-own-line)]"></span>{t('ed.legendOwn')}</li>
+					<li class="flex items-center gap-1.5"><span class="h-3 w-4 rounded-sm bg-inh shadow-[inset_0_-2px_0_var(--color-inh-line)]"></span>{t('ed.legendInh')}</li>
+					<li class="flex items-center gap-1.5"><span class="w-4 border-t-2 border-dashed border-hint"></span>{t('ed.legendHint')}</li>
 				</ul>
 			</div>
 
 			{#if doc && previews[doc.id]}
 				<div class="card mb-4 flex flex-wrap items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm">
-					<span class="text-muted">Назва файлу:</span>
+					<span class="text-muted">{t('ed.fileName')}</span>
 					{#if editingName}
 						<input
 							class="input h-9 flex-1"
 							bind:value={doc.outputName}
-							aria-label="Шаблон назви файлу"
-							placeholder="напр. Наказ {'{'}ПІБ працівника{'}'}"
+							aria-label={t('ed.fileNamePattern')}
+							placeholder={t('ed.fileNameExample')}
 							onkeydown={(e) => e.key === 'Enter' && (editingName = false)}
 						/>
-						<button class="btn btn-sm" onclick={() => (editingName = false)}>Готово</button>
+						<button class="btn btn-sm" onclick={() => (editingName = false)}>{t('common.done')}</button>
 					{:else}
 						<span class="flex min-w-60 flex-1 flex-wrap items-center gap-1.5">
 							{#each nameParts as part, i (i)}
@@ -915,23 +907,23 @@
 											: part.kind === 'inh'
 												? 'bg-inh-soft text-inh-ink'
 												: 'bg-danger-soft text-danger'}"
-										title={part.kind === 'missing' ? 'Немає поля з такою назвою' : undefined}>{part.text}</span
+										title={part.kind === 'missing' ? t('ed.noSuchField') : undefined}>{part.text}</span
 									>
 								{:else}{part.text}{/if}
 							{/each}
 							<span class="text-muted">.{doc.format ?? 'docx'}</span>
 						</span>
-						<button class="btn btn-sm" onclick={() => (editingName = true)}>Змінити</button>
+						<button class="btn btn-sm" onclick={() => (editingName = true)}>{t('ed.change')}</button>
 					{/if}
 					<a class="btn btn-sm btn-ghost no-underline" href="/api/documents/{doc.id}" download>
-						<Icon name="download" /> Зразок
+						<Icon name="download" /> {t('ed.sample')}
 					</a>
 					<label
 						class="btn btn-sm btn-ghost cursor-pointer"
-						title="Завантажити нову версію цього зразка (наприклад, виправлену у Word) — позначки буде перенесено"
+						title={t('ed.replaceHint')}
 					>
 						<Icon name="upload" />
-						{replacing ? 'Заміна…' : 'Замінити файл'}
+						{t(replacing ? 'ed.replacing' : 'ed.replaceFile')}
 						<input
 							type="file"
 							class="sr-only"
@@ -943,7 +935,7 @@
 							}}
 						/>
 					</label>
-					<button class="btn btn-sm btn-ghost btn-icon" aria-label="Видалити документ" onclick={() => deleteDoc(doc)}>
+					<button class="btn btn-sm btn-ghost btn-icon" aria-label={t('ed.deleteDoc')} onclick={() => deleteDoc(doc)}>
 						<Icon name="trash" />
 					</button>
 				</div>
@@ -952,17 +944,17 @@
 					<p class="mb-3 flex items-start gap-2 rounded-[10px] bg-accent-soft px-3 py-2 text-[13px] text-accent-ink">
 						<Icon name="pencil" class="mt-0.5" />
 						<span>
-							Клацніть абзац, щоб змінити текст. <b>Enter</b> — новий абзац, <b>Ctrl/⌘+Enter</b> — зберегти,
-							<b>Esc</b> — скасувати, <b>Backspace</b> на початку чи <b>Delete</b> у кінці — об’єднати абзаци{doc.format === 'txt'
-								? ''
-								: ', Shift+Enter — новий рядок. Виділіть текст мишею — з’явиться панель форматування'}.
-							Позначки посуваються разом із текстом.
+							{t('ed.keys.click')}
+							<kbd>Enter</kbd> — {t('ed.keys.enter')}, <kbd>Ctrl/⌘+Enter</kbd> — {t('ed.keys.save')},
+							<kbd>Esc</kbd> — {t('ed.keys.esc')}, <kbd>Backspace</kbd> / <kbd>Delete</kbd>
+							{t('ed.keys.join')}{#if doc.format !== 'txt'}, <kbd>Shift+Enter</kbd> — {t('ed.keys.lineBreak')}.
+								{t('ed.keys.format')}{:else}.{/if}
+							{t('ed.keys.marks')}
 						</span>
 					</p>
 				{:else}
 					<p class="mb-3 text-[13px] text-muted">
-						Виділіть фрагмент, що змінюється, — створіть з нього поле або візьміть значення з попереднього кроку.
-						Клік по позначці чи нотатці на полях — змінити її.
+						{t('ed.markHint')}
 					</p>
 				{/if}
 				{#snippet paraEditor(p: PreviewParagraph)}
@@ -973,7 +965,7 @@
 							style:font-size={p.runs[0]?.sz ? `${p.runs[0].sz}pt` : undefined}
 							style:text-align={p.align === 'both' ? 'justify' : p.align}
 							rows="1"
-							aria-label="Текст абзацу"
+							aria-label={t('ed.paragraphText')}
 							bind:value={editText}
 							oninput={keepEdit}
 							onkeydown={onEditKey}
@@ -984,44 +976,44 @@
 							{#if editError}
 								<span class="flex items-center gap-1 text-danger"><Icon name="alert" size={14} /> {editError}</span>
 							{:else if n}
-								<span>Позначок в абзаці: {n} — посунуться разом із текстом</span>
+								<span>{t('ed.marksInParagraph', { n })}</span>
 							{/if}
 							<span class="flex-1"></span>
 							<button
 								class="btn btn-sm btn-ghost h-8"
 								disabled={editBusy}
-								title="Новий порожній абзац під цим"
+								title={t('ed.newParagraphHint')}
 								onclick={() => runDocAction({ action: 'split', para: p.key, text: editText, at: editText.length }, true)}
 							>
-								<Icon name="plus" size={14} /> Абзац
+								<Icon name="plus" size={14} /> {t('ed.paragraph')}
 							</button>
 							<button
 								class="btn btn-sm btn-ghost h-8"
 								disabled={editBusy}
 								onclick={() => runDocAction({ action: 'delete', para: p.key })}
 							>
-								<Icon name="trash" size={14} /> Абзац
+								<Icon name="trash" size={14} /> {t('ed.paragraph')}
 							</button>
 							{#if tableKeys.has(p.key)}
 								<button
 									class="btn btn-sm btn-ghost h-8"
 									disabled={editBusy}
-									title="Копія цього рядка таблиці без тексту — під ним"
+									title={t('ed.rowHint')}
 									onclick={() => runDocAction({ action: 'addRow', para: p.key, text: editText }, true)}
 								>
-									<Icon name="plus" size={14} /> Рядок
+									<Icon name="plus" size={14} /> {t('ed.row')}
 								</button>
 								<button
 									class="btn btn-sm btn-ghost h-8"
 									disabled={editBusy}
 									onclick={() => runDocAction({ action: 'deleteRow', para: p.key })}
 								>
-									<Icon name="trash" size={14} /> Рядок
+									<Icon name="trash" size={14} /> {t('ed.row')}
 								</button>
 							{/if}
-							<button class="btn btn-sm h-8" disabled={editBusy} onclick={cancelEdit}>Скасувати</button>
+							<button class="btn btn-sm h-8" disabled={editBusy} onclick={cancelEdit}>{t('common.cancel')}</button>
 							<button class="btn btn-sm btn-primary h-8" disabled={editBusy} onclick={() => saveEdit()}>
-								{editBusy ? 'Збереження…' : 'Зберегти'}
+								{t(editBusy ? 'save.saving' : 'common.save')}
 							</button>
 						</div>
 					</div>
@@ -1043,16 +1035,16 @@
 					{@const f = selFormat}
 					<div
 						role="toolbar"
-						aria-label="Форматування виділеного"
+						aria-label={t('ed.formatToolbar')}
 						class="fixed z-50 flex items-center gap-1 rounded-xl border border-line bg-surface p-1 shadow-[0_8px_24px_rgb(22_27_38/0.16)]"
 						style:left="{Math.max(12, Math.min(formatSel.rect.left, innerWidth - 330))}px"
 						style:top="{Math.max(12, formatSel.rect.top - 52)}px"
 					>
-						<button class="btn btn-sm btn-icon font-bold {f.b ? 'bg-accent-soft text-accent-ink' : 'btn-ghost'}" aria-label="Жирний" aria-pressed={f.b} disabled={editBusy} onclick={() => applyFormat({ b: !f.b })}>Ж</button>
-						<button class="btn btn-sm btn-icon font-paper italic {f.i ? 'bg-accent-soft text-accent-ink' : 'btn-ghost'}" aria-label="Курсив" aria-pressed={f.i} disabled={editBusy} onclick={() => applyFormat({ i: !f.i })}>К</button>
-						<button class="btn btn-sm btn-icon underline {f.u ? 'bg-accent-soft text-accent-ink' : 'btn-ghost'}" aria-label="Підкреслений" aria-pressed={f.u} disabled={editBusy} onclick={() => applyFormat({ u: !f.u })}>П</button>
+						<button class="btn btn-sm btn-icon font-bold {f.b ? 'bg-accent-soft text-accent-ink' : 'btn-ghost'}" aria-label={t('ed.bold')} aria-pressed={f.b} disabled={editBusy} onclick={() => applyFormat({ b: !f.b })}>{t('ed.boldLetter')}</button>
+						<button class="btn btn-sm btn-icon font-paper italic {f.i ? 'bg-accent-soft text-accent-ink' : 'btn-ghost'}" aria-label={t('ed.italic')} aria-pressed={f.i} disabled={editBusy} onclick={() => applyFormat({ i: !f.i })}>{t('ed.italicLetter')}</button>
+						<button class="btn btn-sm btn-icon underline {f.u ? 'bg-accent-soft text-accent-ink' : 'btn-ghost'}" aria-label={t('ed.underline')} aria-pressed={f.u} disabled={editBusy} onclick={() => applyFormat({ u: !f.u })}>{t('ed.underlineLetter')}</button>
 						<label class="flex items-center gap-1 pl-1 text-[13px] text-muted">
-							<span class="sr-only">Розмір шрифту</span>
+							<span class="sr-only">{t('ed.fontSize')}</span>
 							<select
 								class="input h-9 w-20 px-2"
 								value={f.sz ?? ''}
@@ -1067,7 +1059,7 @@
 							</select>
 							pt
 						</label>
-						<button class="btn btn-sm btn-ghost btn-icon" aria-label="Закрити панель" onclick={() => (formatSel = null)}>
+						<button class="btn btn-sm btn-ghost btn-icon" aria-label={t('ed.closeToolbar')} onclick={() => (formatSel = null)}>
 							<Icon name="x" />
 						</button>
 					</div>
@@ -1092,23 +1084,28 @@
 					<span class="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-line bg-surface">
 						<Icon name="upload" size={24} />
 					</span>
-					<p class="mb-2 text-lg font-semibold">Завантажте зразки документів цього кроку</p>
+					<p class="mb-2 text-lg font-semibold">{t('ed.uploadTitle')}</p>
 					<p class="mb-5 max-w-md text-sm text-muted">
-						Перетягніть сюди один або кілька заповнених документів .docx або .txt. Потім виділіть у них частини, що змінюються.
+						{t('ed.uploadHint')}
 					</p>
 					<label class="btn btn-primary cursor-pointer">
-						Обрати файли
+						{t('ed.chooseFiles')}
 						<input type="file" accept=".docx,.txt" multiple class="sr-only" onchange={(e) => upload(e.currentTarget.files)} />
 					</label>
 				</div>
 			{/if}
 		</section>
 
-		<aside aria-label="Поля" class="flex max-w-[400px] flex-[1_1_320px] flex-col gap-4">
+		<aside aria-label={t('ed.fields')} class="flex max-w-[400px] flex-[1_1_320px] flex-col gap-4">
 			<section class="card p-[18px]">
-				<h2 class="section-title mb-1">Поля кроку <span class="font-medium text-muted">· {step.fields.length}</span></h2>
+				<div class="mb-1 flex items-center gap-2">
+					<h2 class="section-title flex-1">{t('ed.stepFields')} <span class="font-medium text-muted">· {step.fields.length}</span></h2>
+					<button class="btn btn-sm" title={t('ed.addFieldHint')} onclick={addField}>
+						<Icon name="plus" size={14} /> {t('ed.addField')}
+					</button>
+				</div>
 				<p class="mb-3 text-[13px] text-muted">
-					{step.fields.length ? 'Заповнюються під час формування документів.' : 'Виділіть текст у документі, щоб створити поле.'}
+					{t(step.fields.length ? 'ed.fieldsHelp' : 'ed.fieldsEmpty')}
 				</p>
 				<ul class="flex flex-col gap-1">
 					{#each step.fields as f (f.id)}
@@ -1127,34 +1124,63 @@
 									<span class="min-w-0">
 										<span class="block truncate text-sm font-semibold">{f.label}</span>
 										<span class="block truncate text-[13px] text-muted">
-											{#if f.defaultFrom}авто: {labelOf(f.defaultFrom.fieldId)}{describeTransform(f.defaultFrom.transform) ? ` · ${describeTransform(f.defaultFrom.transform)}` : ''}{:else}зразок «{f.example}»{/if}
+											{#if f.defaultFrom}{@const d = describeTransform(t, f.defaultFrom.transform)}{t('ed.autoFrom', { source: labelOf(f.defaultFrom.fieldId) + (d ? ` · ${d}` : '') })}{:else}{t('ed.sampleValue', { value: f.example })}{/if}
 										</span>
 									</span>
 								</button>
 								<button
 									class="btn btn-ghost btn-sm shrink-0 px-2 {activeField === f.id ? 'text-accent' : ''}"
-									title="Показати в документі"
+									title={t('ed.showInDoc')}
 									aria-pressed={activeField === f.id}
 									onclick={() => focusField(f.id)}
 								>
-									{plural(markCount(f.id), 'місце', 'місця', 'місць')}
+									{t('count.places', { n: markCount(f.id) })}
 								</button>
 							</div>
 							{#if open}
 								<div class="grid gap-3 px-2.5 pt-1 pb-3">
 									<label>
-										<span class="label">Назва поля</span>
+										<span class="label">{t('ed.fieldName')}</span>
 										<input class="input h-10" bind:value={f.label} />
 									</label>
-									<p class="text-[13px] text-muted">Зразок: «{f.example}»</p>
+									<label>
+										<span class="label">{t('field.kind')}</span>
+										<select
+											class="input h-10"
+											value={f.kind ?? 'text'}
+											onchange={(e) => {
+												const gender = e.currentTarget.value === 'gender';
+												if (gender) {
+													f.kind = 'gender';
+													// previews in the editor use the example: show the feminine form
+													if (!parseGender(f.example)) f.example = 'f';
+												} else delete f.kind;
+											}}
+										>
+											<option value="text">{t('field.kindText')}</option>
+											<option value="gender">{t('field.kindGender')}</option>
+										</select>
+									</label>
+									{#if f.kind === 'gender'}
+										<label>
+											<span class="label">{t('ed.sample')}</span>
+											<select class="input h-10" bind:value={f.example}>
+												<option value="m">{t('field.genderM')}</option>
+												<option value="f">{t('field.genderF')}</option>
+												<option value="x">{t('field.genderX')}</option>
+											</select>
+										</label>
+									{:else}
+										<p class="text-[13px] text-muted">{t('ed.sampleFull', { value: f.example })}</p>
+									{/if}
 									<label class="flex items-center gap-2 text-sm">
 										<input type="checkbox" checked={!!f.multiline} onchange={(e) => (f.multiline = e.currentTarget.checked)} />
-										Багаторядкове
+										{t('ed.multiline')}
 									</label>
 									{#if opts.length}
 										<div class="grid gap-2 rounded-[10px] border border-line bg-surface p-3">
 											<label>
-												<span class="label">Автозаповнення</span>
+												<span class="label">{t('ed.autofill')}</span>
 												<select
 													class="input h-10"
 													value={f.defaultFrom?.fieldId ?? ''}
@@ -1163,9 +1189,9 @@
 														f.defaultFrom = v ? { fieldId: v, transform: f.defaultFrom?.transform } : null;
 													}}
 												>
-													<option value="">— не заповнювати автоматично —</option>
+													<option value="">{t('ed.noAutofill')}</option>
 													{#each opts as o (o.field.id)}
-														<option value={o.field.id}>{o.stepIndex === stepIndex ? '' : `Крок ${o.stepIndex + 1} · `}{o.field.label}</option>
+														<option value={o.field.id}>{o.stepIndex === stepIndex ? '' : t('ed.stepPrefix', { n: o.stepIndex + 1 })}{o.field.label}</option>
 													{/each}
 												</select>
 											</label>
@@ -1179,15 +1205,15 @@
 												/>
 												{#if src}
 													<p class="text-[13px] text-muted">
-														Приклад: <TransformPreview value={src.field.example} transform={f.defaultFrom.transform} />
+														{t('ed.example')} <TransformPreview value={src.field.example} transform={f.defaultFrom.transform} />
 													</p>
 												{/if}
-												<p class="text-[13px] text-muted">Якщо лишити поле порожнім, значення візьметься звідси.</p>
+												<p class="text-[13px] text-muted">{t('ed.autofillHelp')}</p>
 											{/if}
 										</div>
 									{/if}
 									<button class="btn btn-sm btn-danger justify-self-start" onclick={() => deleteField(f.id)}>
-										<Icon name="trash" /> Видалити поле
+										<Icon name="trash" /> {t('ed.deleteField')}
 									</button>
 								</div>
 							{/if}
@@ -1198,7 +1224,7 @@
 
 			{#if inherited.length}
 				<section class="card p-[18px]">
-					<h2 class="section-title mb-3">З попередніх кроків <span class="font-medium text-muted">· {inherited.length}</span></h2>
+					<h2 class="section-title mb-3">{t('ed.inherited')} <span class="font-medium text-muted">· {inherited.length}</span></h2>
 					<ul class="flex flex-col text-sm">
 						{#each inherited as o (o.field.id)}
 							<li>
@@ -1209,7 +1235,7 @@
 								>
 									<Icon name="link" size={15} stroke={2.2} class="text-inh-line" />
 									<span class="min-w-0 flex-1 truncate">{o.field.label}</span>
-									<span class="text-[13px] text-muted">крок {o.stepIndex + 1} · ×{o.count}</span>
+									<span class="text-[13px] text-muted">{t('ed.inheritedUse', { n: o.stepIndex + 1, count: o.count })}</span>
 								</button>
 							</li>
 						{/each}
@@ -1219,18 +1245,18 @@
 
 			{#if suggestions.length}
 				<section class="rounded-2xl border border-hint-border bg-hint-soft p-[18px]">
-					<h2 class="section-title mb-1 text-[#2e1f7a]">Підказки</h2>
+					<h2 class="section-title mb-1 text-[#2e1f7a]">{t('ed.suggestions')}</h2>
 					<p class="mb-3 text-[13px] text-[#4a3f7a]">
-						Знайдено значення полів у документах кроку — з урахуванням відмінків і форматів імені.
+						{t('ed.suggestionsHelp')}
 					</p>
 					<ul class="flex flex-col gap-2">
 						{#each suggestions as s (s.fieldId + JSON.stringify(s.transform ?? {}))}
-							{@const t = describeTransform(s.transform)}
+							{@const d = describeTransform(t, s.transform)}
 							<li class="flex flex-col gap-2 rounded-xl border border-dashed border-[#a897f0] bg-surface p-3">
 								<span class="font-paper text-[17px]">«{s.text}»</span>
 								<span class="flex flex-wrap items-center gap-2 text-[13px] text-hint-ink">
-									<span class="flex-1">→ {labelOf(s.fieldId)}{t ? ` · ${t}` : ''} · {plural(s.occurrences.length, 'місце', 'місця', 'місць')}</span>
-									<button class="btn btn-sm border-0 bg-hint-strong text-white hover:bg-hint-ink" onclick={() => applySuggestion(s)}>Позначити</button>
+									<span class="flex-1">→ {labelOf(s.fieldId)}{d ? ` · ${d}` : ''} · {t('count.places', { n: s.occurrences.length })}</span>
+									<button class="btn btn-sm border-0 bg-hint-strong text-white hover:bg-hint-ink" onclick={() => applySuggestion(s)}>{t('ed.mark')}</button>
 								</span>
 							</li>
 						{/each}
@@ -1242,7 +1268,7 @@
 								for (const s of suggestions) applySuggestion(s);
 							}}
 						>
-							Позначити всі підказки
+							{t('ed.markAll')}
 						</button>
 					{/if}
 				</section>

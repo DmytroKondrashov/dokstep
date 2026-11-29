@@ -15,23 +15,46 @@ export type NameFormat =
 	| 'givenSurname'
 	| 'initialsSurname'
 	| 'surnameInitials'
-	| 'surname';
+	| 'surname'
+	/* common / English style — the surname as written */
+	| 'givenFamily'
+	| 'initialFamily'
+	| 'familyCommaGiven'
+	| 'family';
 export type LetterCase = 'upper' | 'lower' | 'capitalize';
-export type DateFormat = 'short' | 'long' | 'quoted';
+/** short `05.08.2026` · long `5 серпня 2026 року` · quoted `«05» серпня 2026 року` ·
+ * iso `2026-08-05` · longEn `5 August 2026` · usEn `August 5, 2026` */
+export type DateFormat = 'short' | 'long' | 'quoted' | 'iso' | 'longEn' | 'usEn';
 
-/** Applied in this order: date shift/format → declension → name format → letter case. */
+export type WordsLang = 'en' | 'uk';
+export type Currency = 'UAH' | 'USD' | 'EUR' | 'GBP';
+export type Gender = 'm' | 'f' | 'x';
+
+/**
+ * Applied in this order: gender choice (ends it) → date shift/format → number in words →
+ * declension → name format → possessive → letter case.
+ */
 export interface Transform {
+	/** Text by the gender the value stands for («він/вона», he/she/they); see parseGender. */
+	byGender?: Partial<Record<Gender, string>>;
 	addDays?: number;
 	dateFormat?: DateFormat;
+	/** The number in words; with `currency`, as a money amount. */
+	words?: WordsLang;
+	currency?: Currency;
 	case?: Case;
 	declineAs?: DeclineAs;
 	nameFormat?: NameFormat;
+	/** English possessive: “Emily Carter’s”. */
+	possessive?: boolean;
 	letter?: LetterCase;
 }
 
 export interface Field {
 	id: string;
 	label: string;
+	/** `gender`: chosen from a list when generating (stored as m / f / x). Default: text. */
+	kind?: 'text' | 'gender';
 	/** The text the field had in the example document; a placeholder hint when generating. */
 	example: string;
 	multiline?: boolean;

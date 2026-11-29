@@ -1,13 +1,15 @@
 import JSZip from 'jszip';
 import { addMarks, findOccurrences } from '#lib/editor.js';
-import type { DocPreview, Field, Step, Transform } from '#lib/types.js';
+import type { Lang } from '#lib/i18n/translate.js';
+import type { DocFormat, DocPreview, Field, Step, Transform } from '#lib/types.js';
 import { addDocument, createWorkflow, newId, saveWorkflow } from './db.ts';
-import { buildPreview } from './docx/preview.ts';
+import { FORMATS, documentPreview } from './documents.ts';
 
 /**
- * Demo workflow «Прийняття на роботу» (application → hiring order → employment contract).
- * The example documents are generated here, highlighted like real examples:
- * yellow = typed on this step, green = taken from an earlier step.
+ * Demo process, one per interface language: «Прийняття на роботу» (application → hiring
+ * order → employment contract) and "Employee onboarding" (offer letter → contract →
+ * welcome email). The example documents are generated here, highlighted like real
+ * examples: yellow = typed on this step, green = taken from an earlier step.
  */
 
 type Seg = string | { t: string; hl: 'yellow' | 'green' };
@@ -80,6 +82,7 @@ async function makeDocx(paras: Para[]): Promise<Uint8Array> {
 interface FieldSpec {
 	key: string;
 	label: string;
+	kind?: 'gender';
 	example: string;
 	multiline?: boolean;
 	defaultFrom?: { key: string; transform?: Transform };
@@ -91,12 +94,13 @@ interface MarkSpec {
 }
 interface StepSpec {
 	name: string;
-	doc: { name: string; outputName: string; paras: Para[] };
+	/** A .docx built from `paras`, or a .txt file made of `lines`. */
+	doc: { name: string; outputName: string; paras: Para[]; lines?: string[] };
 	fields: FieldSpec[];
 	marks: MarkSpec[];
 }
 
-const STEPS: StepSpec[] = [
+const STEPS_UK: StepSpec[] = [
 	{
 		name: 'Заява про прийняття на роботу',
 		doc: {
@@ -165,7 +169,9 @@ const STEPS: StepSpec[] = [
 						g('01.12.2026'),
 						' з посадовим окладом ',
 						y('18 000'),
-						' грн на місяць та випробувальним терміном ',
+						' (',
+						y('вісімнадцять тисяч'),
+						') грн на місяць та випробувальним терміном ',
 						y('3 місяці'),
 						'.'
 					],
@@ -177,7 +183,7 @@ const STEPS: StepSpec[] = [
 				blank(),
 				p(['Директор\t\t\t\t\t\t\t', g('Андрій МЕЛЬНИК')]),
 				blank(),
-				p(['З наказом ознайомлений(-а)\t\t\t\t\t', g('Олена ПЕТРЕНКО')])
+				p(['З наказом ', g('ознайомлена'), '\t\t\t\t\t\t', g('Олена ПЕТРЕНКО')])
 			]
 		},
 		fields: [
@@ -207,7 +213,14 @@ const STEPS: StepSpec[] = [
 			{ text: '21.11.2026', key: 'orderDate' },
 			{ text: '45-к', key: 'orderNo' },
 			{ text: '18 000', key: 'salary' },
-			{ text: '3 місяці', key: 'probation' }
+			{ text: 'вісімнадцять тисяч', key: 'salary', transform: { words: 'uk' } },
+			{ text: '3 місяці', key: 'probation' },
+			// the employee's gender is detected from the Ukrainian name
+			{
+				text: 'ознайомлена',
+				key: 'employee',
+				transform: { byGender: { m: 'ознайомлений', f: 'ознайомлена' } }
+			}
 		]
 	},
 	{
@@ -273,17 +286,187 @@ const STEPS: StepSpec[] = [
 	}
 ];
 
-export const DEMO_NAME = 'Прийняття на роботу (приклад)';
+/* English demo: an onboarding flow that uses no Ukrainian-only features. */
+const STEPS_EN: StepSpec[] = [
+	{
+		name: 'Job offer letter',
+		doc: {
+			name: 'Offer letter Carter',
+			outputName: 'Offer letter {Candidate name}',
+			paras: [
+				p([y('Brightwater Ltd')], { align: 'center', b: true }),
+				blank(),
+				p([y('20 November 2026')], { align: 'right' }),
+				blank(),
+				p(['Dear ', y('Emily Carter'), ',']),
+				blank(),
+				p(
+					[
+						'We are pleased to offer you the position of ',
+						y('Junior Accountant'),
+						' at ',
+						y('Brightwater Ltd'),
+						', starting on ',
+						y('1 December 2026'),
+						', with an annual salary of ',
+						y('£32,000'),
+						'.'
+					],
+					{ align: 'both' }
+				),
+				p(['Please confirm your acceptance by replying to this letter.'], { align: 'both' }),
+				blank(),
+				p(['Yours sincerely,']),
+				p([y('Daniel Hughes')]),
+				p(['Head of Finance'])
+			]
+		},
+		fields: [
+			{ key: 'company', label: 'Company', example: 'Brightwater Ltd' },
+			{ key: 'offerDate', label: 'Offer date', example: '20 November 2026' },
+			{ key: 'candidate', label: 'Candidate name', example: 'Emily Carter' },
+			{ key: 'position', label: 'Position', example: 'Junior Accountant' },
+			{ key: 'start', label: 'Start date', example: '1 December 2026' },
+			{ key: 'salary', label: 'Annual salary', example: '£32,000' },
+			{ key: 'manager', label: 'Manager', example: 'Daniel Hughes' },
+			{ key: 'gender', label: 'Candidate gender', example: 'f', kind: 'gender' }
+		],
+		marks: [
+			{ text: 'Brightwater Ltd', key: 'company' },
+			{ text: '20 November 2026', key: 'offerDate' },
+			{ text: 'Emily Carter', key: 'candidate' },
+			{ text: 'Junior Accountant', key: 'position' },
+			{ text: '1 December 2026', key: 'start' },
+			{ text: '£32,000', key: 'salary' },
+			{ text: 'Daniel Hughes', key: 'manager' }
+		]
+	},
+	{
+		name: 'Employment contract',
+		doc: {
+			name: 'Contract EC-045',
+			outputName: 'Employment contract {Contract number} {Candidate name}',
+			paras: [
+				p(['EMPLOYMENT CONTRACT No. ', y('EC-045')], { align: 'center', b: true }),
+				blank(),
+				p(
+					[
+						'This contract is made on ',
+						y('23 November 2026'),
+						' between ',
+						g('BRIGHTWATER LTD'),
+						' (the Employer) and ',
+						g('Emily Carter'),
+						' (the Employee).'
+					],
+					{ align: 'both' }
+				),
+				p([
+					'1. The Employee is employed as ',
+					g('Junior Accountant'),
+					' from ',
+					g('1 December 2026'),
+					'.'
+				]),
+				p([
+					'2. The annual salary is ',
+					g('£32,000'),
+					' (',
+					g('thirty-two thousand pounds'),
+					'), paid monthly.'
+				]),
+				p(['3. The probation period is ', y('3 months'), '.']),
+				p(['4. The Employee confirms that ', g('she'), ' has read and accepted this contract.']),
+				blank(),
+				p(['Signed for the Employer: ', g('Daniel Hughes')]),
+				p(['Signed by the Employee: ', g('Emily Carter')])
+			]
+		},
+		fields: [
+			{ key: 'contractNo', label: 'Contract number', example: 'EC-045' },
+			{
+				key: 'contractDate',
+				label: 'Contract date',
+				example: '23 November 2026',
+				defaultFrom: { key: 'offerDate', transform: { addDays: 3 } }
+			},
+			{ key: 'probation', label: 'Probation period', example: '3 months' }
+		],
+		marks: [
+			{ text: 'EC-045', key: 'contractNo' },
+			{ text: '23 November 2026', key: 'contractDate' },
+			{ text: 'BRIGHTWATER LTD', key: 'company', transform: { letter: 'upper' } },
+			{ text: 'Emily Carter', key: 'candidate' },
+			{ text: 'Junior Accountant', key: 'position' },
+			{ text: '1 December 2026', key: 'start' },
+			{ text: '£32,000', key: 'salary' },
+			{ text: '3 months', key: 'probation' },
+			{ text: 'Daniel Hughes', key: 'manager' },
+			{
+				text: 'thirty-two thousand pounds',
+				key: 'salary',
+				transform: { words: 'en', currency: 'GBP' }
+			},
+			{ text: 'she', key: 'gender', transform: { byGender: { m: 'he', f: 'she', x: 'they' } } }
+		]
+	},
+	{
+		name: 'Welcome email',
+		doc: {
+			name: 'Welcome email',
+			outputName: 'Welcome email {Candidate name}',
+			paras: [],
+			lines: [
+				'Subject: Welcome to Brightwater Ltd, Emily Carter!',
+				'',
+				'Hi Emily Carter,',
+				'',
+				'Welcome to the team! Your first day is December 1, 2026.',
+				'Your manager, Daniel Hughes, will meet you at reception at 9:00.',
+				'',
+				'Best regards,',
+				'HR team',
+				''
+			]
+		},
+		fields: [],
+		marks: [
+			{ text: 'Brightwater Ltd', key: 'company' },
+			{ text: 'Emily Carter', key: 'candidate' },
+			{ text: 'December 1, 2026', key: 'start', transform: { dateFormat: 'usEn' } },
+			{ text: 'Daniel Hughes', key: 'manager' }
+		]
+	}
+];
+
+/** The demo in each interface language. */
+const DEMOS: Record<Lang, { name: string; description: string; steps: StepSpec[] }> = {
+	uk: {
+		name: 'Прийняття на роботу (приклад)',
+		description:
+			'Приклад: заява → наказ → трудовий договір. Жовте вводиться, зелене береться з попередніх кроків.',
+		steps: STEPS_UK
+	},
+	en: {
+		name: 'Employee onboarding (example)',
+		description:
+			'Example: offer letter → employment contract → welcome email. Yellow is typed in, green comes from earlier steps.',
+		steps: STEPS_EN
+	}
+};
+
+export const DEMO_NAME = DEMOS.uk.name;
 
 export interface DemoDoc {
 	stepIndex: number;
 	name: string;
+	format: DocFormat;
 	data: Uint8Array;
 	preview: DocPreview;
 }
 
 /** Build the demo's documents and steps; `docId` names each document (DB id or a test id). */
-export async function buildDemo(docId: (d: DemoDoc) => string) {
+export async function buildDemo(lang: Lang, docId: (d: DemoDoc) => string) {
 	const ids = new Map<string, string>();
 	const fieldId = (key: string) => {
 		if (!ids.has(key)) ids.set(key, newId());
@@ -291,20 +474,24 @@ export async function buildDemo(docId: (d: DemoDoc) => string) {
 	};
 	const steps: Step[] = [];
 	const previews: Record<string, DocPreview> = {};
-	for (const [stepIndex, spec] of STEPS.entries()) {
-		const data = await makeDocx(spec.doc.paras);
-		const preview = await buildPreview(data);
-		const id = docId({ stepIndex, name: spec.doc.name, data, preview });
+	for (const [stepIndex, spec] of DEMOS[lang].steps.entries()) {
+		const format: DocFormat = spec.doc.lines ? 'txt' : 'docx';
+		const data = spec.doc.lines
+			? new TextEncoder().encode(spec.doc.lines.join('\r\n'))
+			: await makeDocx(spec.doc.paras);
+		const preview = await documentPreview(format, data);
+		const id = docId({ stepIndex, name: spec.doc.name, format, data, preview });
 		previews[id] = preview;
 		const step: Step = {
 			id: newId(),
 			name: spec.name,
-			docs: [{ id, name: spec.doc.name, outputName: spec.doc.outputName }],
+			docs: [{ id, name: spec.doc.name, format, outputName: spec.doc.outputName }],
 			fields: spec.fields.map(
 				(f): Field => ({
 					id: fieldId(f.key),
 					label: f.label,
 					example: f.example,
+					...(f.kind ? { kind: f.kind } : {}),
 					...(f.multiline ? { multiline: true } : {}),
 					defaultFrom: f.defaultFrom
 						? { fieldId: fieldId(f.defaultFrom.key), transform: f.defaultFrom.transform }
@@ -323,14 +510,13 @@ export async function buildDemo(docId: (d: DemoDoc) => string) {
 	return { steps, previews, fieldIds: Object.fromEntries(ids) };
 }
 
-/** Create the demo workflow in the database; returns its id. */
-export async function createDemoWorkflow(): Promise<string> {
-	const wf = createWorkflow(
-		DEMO_NAME,
-		'Приклад: заява → наказ → трудовий договір. Жовте вводиться, зелене береться з попередніх кроків.',
-		{ steps: [] }
+/** Create the demo workflow (in the interface language) in the database; returns its id. */
+export async function createDemoWorkflow(lang: Lang = 'uk'): Promise<string> {
+	const demo = DEMOS[lang];
+	const wf = createWorkflow(demo.name, demo.description, { steps: [] });
+	const { steps } = await buildDemo(lang, (d) =>
+		addDocument(wf.id, `${d.name}${FORMATS[d.format].ext}`, d.data, d.preview)
 	);
-	const { steps } = await buildDemo((d) => addDocument(wf.id, `${d.name}.docx`, d.data, d.preview));
 	saveWorkflow(wf.id, { name: wf.name, description: wf.description, steps }, 0);
 	return wf.id;
 }

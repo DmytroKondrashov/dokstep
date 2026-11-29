@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
 import { cleanTransform } from '#lib/transform.js';
-import type { DocFormat, DocPreview, Field, Mark, Step, StepDoc, Transform } from '#lib/types.js';
+import type { DocFormat, DocPreview, Field, Step, StepDoc, Transform } from '#lib/types.js';
 import {
 	addDocument,
 	createRun,
@@ -14,6 +14,7 @@ import {
 	saveWorkflow,
 	transaction
 } from './db.ts';
+import { type Lang, translate } from '#lib/i18n/translate.js';
 import { UserError } from './docx/edit.ts';
 import { FORMATS, documentPreview, formatOf } from './documents.ts';
 
@@ -64,7 +65,7 @@ export async function exportWorkflows(ids: string[], withRuns: boolean): Promise
 	};
 	for (const id of chosen) {
 		const wf = getWorkflow(id);
-		if (!wf) throw new UserError('Процес не знайдено');
+		if (!wf) throw new UserError('err.workflowNotFound');
 		const documents: ManifestDocument[] = [];
 		for (const d of wf.steps.flatMap((s) => s.docs)) {
 			const stored = getDocumentData(d.id);
@@ -95,33 +96,34 @@ const obj = (v: unknown): Record<string, unknown> =>
 
 function cleanT(v: unknown): Transform | undefined {
 	const t = obj(v);
+	const one = <T extends string>(x: unknown, allowed: readonly T[]) =>
+		allowed.includes(x as T) ? (x as T) : undefined;
+	const g = obj(t.byGender);
 	return cleanTransform({
+		byGender: { m: str(g.m, 200), f: str(g.f, 200), x: str(g.x, 200) },
 		addDays:
 			typeof t.addDays === 'number' && Number.isFinite(t.addDays)
 				? Math.trunc(t.addDays)
 				: undefined,
-		dateFormat: ['short', 'long', 'quoted'].includes(t.dateFormat as string)
-			? (t.dateFormat as Transform['dateFormat'])
-			: undefined,
-		case: ['nom', 'gen', 'dat', 'acc', 'ins', 'loc', 'voc'].includes(t.case as string)
-			? (t.case as Transform['case'])
-			: undefined,
-		declineAs: ['name', 'rank', 'appointment'].includes(t.declineAs as string)
-			? (t.declineAs as Transform['declineAs'])
-			: undefined,
-		nameFormat: [
+		dateFormat: one(t.dateFormat, ['short', 'long', 'quoted', 'iso', 'longEn', 'usEn'] as const),
+		words: one(t.words, ['en', 'uk'] as const),
+		currency: one(t.currency, ['UAH', 'USD', 'EUR', 'GBP'] as const),
+		case: one(t.case, ['nom', 'gen', 'dat', 'acc', 'ins', 'loc', 'voc'] as const),
+		declineAs: one(t.declineAs, ['name', 'rank', 'appointment'] as const),
+		nameFormat: one(t.nameFormat, [
 			'full',
 			'surnameFull',
 			'givenSurname',
 			'initialsSurname',
 			'surnameInitials',
-			'surname'
-		].includes(t.nameFormat as string)
-			? (t.nameFormat as Transform['nameFormat'])
-			: undefined,
-		letter: ['upper', 'lower', 'capitalize'].includes(t.letter as string)
-			? (t.letter as Transform['letter'])
-			: undefined
+			'surname',
+			'givenFamily',
+			'initialFamily',
+			'familyCommaGiven',
+			'family'
+		] as const),
+		possessive: t.possessive === true ? true : undefined,
+		letter: one(t.letter, ['upper', 'lower', 'capitalize'] as const)
 	});
 }
 
@@ -131,6 +133,7 @@ function cleanT(v: unknown): Transform | undefined {
  * in the (re-read) document, else they are dropped and counted.
  */
 function cleanSteps(
+	lang: Lang,
 	raw: unknown,
 	docIds: Map<string, { id: string; format: DocFormat; preview: DocPreview }>
 ): { steps: Step[]; droppedMarks: number } {
@@ -140,7 +143,7 @@ function cleanSteps(
 			const d = obj(rd);
 			const target = docIds.get(str(d.id));
 			if (!target) return [];
-			const name = str(d.name, 300) || 'Документ';
+			const name = str(d.name, 300) || translate(lang, 'default.document');
 			return [
 				{ id: target.id, name, format: target.format, outputName: str(d.outputName, 300) || name }
 			];
@@ -156,7 +159,8 @@ function cleanSteps(
 				return [
 					{
 						id,
-						label: str(f.label, 300) || 'Поле',
+						label: str(f.label, 300) || translate(lang, 'default.field'),
+						...(f.kind === 'gender' ? { kind: 'gender' as const } : {}),
 						example: str(f.example),
 						...(f.multiline === true ? { multiline: true } : {}),
 						defaultFrom: fromId ? { fieldId: fromId, transform: cleanT(from.transform) } : null
@@ -165,7 +169,7 @@ function cleanSteps(
 			});
 		return {
 			id: str(s.id, 64) || newId(),
-			name: str(s.name, 300) || 'Крок',
+			name: str(s.name, 300) || translate(lang, 'default.step'),
 			docs,
 			fields,
 			marks: []
@@ -225,12 +229,12 @@ export interface ImportResult {
 }
 
 /** Read a `.dokstep` package and add its processes (always as new ones). All or nothing. */
-export async function importPackage(data: Uint8Array): Promise<ImportResult> {
+export async function importPackage(data: Uint8Array, lang: Lang = 'uk'): Promise<ImportResult> {
 	let zip: JSZip;
 	try {
 		zip = await JSZip.loadAsync(data);
 	} catch {
-		throw new UserError('Це не файл експорту Dokstep');
+		throw new UserError('err.notExport');
 	}
 	const unpacked = Object.values(zip.files).reduce(
 		(n, f) =>
@@ -238,19 +242,19 @@ export async function importPackage(data: Uint8Array): Promise<ImportResult> {
 			((f as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0),
 		0
 	);
-	if (unpacked > MAX_UNPACKED) throw new UserError('Файл завеликий');
+	if (unpacked > MAX_UNPACKED) throw new UserError('err.tooLarge');
 
 	const mf = zip.file('manifest.json');
-	if (!mf) throw new UserError('Це не файл експорту Dokstep');
+	if (!mf) throw new UserError('err.notExport');
 	let manifest: Record<string, unknown>;
 	try {
 		manifest = obj(JSON.parse(await mf.async('string')));
 	} catch {
-		throw new UserError('Файл експорту пошкоджено');
+		throw new UserError('err.exportDamaged');
 	}
-	if (manifest.format !== PACKAGE_FORMAT) throw new UserError('Це не файл експорту Dokstep');
+	if (manifest.format !== PACKAGE_FORMAT) throw new UserError('err.notExport');
 	if (typeof manifest.version !== 'number' || manifest.version > PACKAGE_VERSION)
-		throw new UserError('Файл створено новішою версією Dokstep — оновіть застосунок');
+		throw new UserError('err.newerVersion');
 
 	// read and check everything first; the database is touched only when all of it is valid
 	const prepared: {
@@ -262,10 +266,10 @@ export async function importPackage(data: Uint8Array): Promise<ImportResult> {
 	}[] = [];
 	let droppedMarks = 0;
 	const rawWorkflows = arr(manifest.workflows);
-	if (!rawWorkflows.length) throw new UserError('У файлі немає процесів');
+	if (!rawWorkflows.length) throw new UserError('err.noWorkflows');
 	for (const rw of rawWorkflows) {
 		const w = obj(rw);
-		const name = str(w.name, 300) || 'Процес';
+		const name = str(w.name, 300) || translate(lang, 'default.workflow');
 		const docIds = new Map<string, { id: string; format: DocFormat; preview: DocPreview }>();
 		const docs: (typeof prepared)[number]['docs'] = [];
 		for (const rd of arr(w.documents)) {
@@ -273,19 +277,24 @@ export async function importPackage(data: Uint8Array): Promise<ImportResult> {
 			const file = zip.file(str(d.file, 500));
 			const docName = str(d.name, 300);
 			const format = formatOf(docName) ?? formatOf(str(d.file, 500));
-			if (!file || !format) throw new UserError(`«${name}»: бракує файлу зразка`);
+			if (!file || !format) throw new UserError('err.missingSample', { name });
 			const bytes = await file.async('uint8array');
 			let preview: DocPreview;
 			try {
 				preview = await documentPreview(format, bytes);
 			} catch {
-				throw new UserError(`«${name}»: зразок «${docName}» пошкоджено`);
+				throw new UserError('err.damagedSample', { name, doc: docName });
 			}
 			const id = newId();
 			docIds.set(str(d.id, 64), { id, format, preview });
-			docs.push({ id, name: docName || `документ${FORMATS[format].ext}`, data: bytes, preview });
+			docs.push({
+				id,
+				name: docName || `${translate(lang, 'default.document')}${FORMATS[format].ext}`,
+				data: bytes,
+				preview
+			});
 		}
-		const cleaned = cleanSteps(w.steps, docIds);
+		const cleaned = cleanSteps(lang, w.steps, docIds);
 		droppedMarks += cleaned.droppedMarks;
 		const fieldIds = new Set(cleaned.steps.flatMap((s) => s.fields.map((f) => f.id)));
 		const runs = arr(w.runs).map((rr) => {

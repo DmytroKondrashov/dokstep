@@ -148,8 +148,7 @@ describe('paragraph operations (.docx)', () => {
 describe('table rows (.docx)', () => {
 	const cell = (t: string) => `<w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr>${para(t)}</w:tc>`;
 	const row = (a: string, b: string) => `<w:tr>${cell(a)}${cell(b)}</w:tr>`;
-	const body =
-		para('Перелік') + `<w:tbl>${row('1', 'Заява')}${row('2', 'Наказ')}</w:tbl>` + para('Кінець');
+	const body = `${para('Перелік')}<w:tbl>${row('1', 'Заява')}${row('2', 'Наказ')}</w:tbl>${para('Кінець')}`;
 	const marks = [mark('end', 5, 0, 6)];
 
 	it('adds an empty copy of the row below and renumbers what follows', async () => {

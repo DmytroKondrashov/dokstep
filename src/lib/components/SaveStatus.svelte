@@ -1,22 +1,24 @@
 <script lang="ts">
 	import type { SaveState } from '#lib/autosave.svelte.js';
+	import { useI18n } from '#lib/i18n/index.js';
 	import Icon from './Icon.svelte';
 
 	let { state }: { state: SaveState } = $props();
+	const { t } = useI18n();
 </script>
 
 <span class="flex items-center gap-1.5 text-sm" role="status">
 	{#if state === 'saved'}
-		<span class="flex items-center gap-1.5 text-inh-ink"><Icon name="check" stroke={2.4} /> Збережено</span>
+		<span class="flex items-center gap-1.5 text-inh-ink"><Icon name="check" stroke={2.4} /> {t('save.saved')}</span>
 	{:else if state === 'error' || state === 'offline'}
 		<span
 			class="flex items-center gap-1.5 text-own-ink"
-			title="Зміни збережено в цьому браузері й буде надіслано на сервер, щойно з’явиться зв’язок. Їх не втрачено навіть після перезавантаження."
+			title={t('save.errorHint')}
 		>
 			<Icon name="alert" />
-			{state === 'offline' ? 'Немає зв’язку' : 'Сервер недоступний'} — збережено в браузері, повтор…
+			{t(state === 'offline' ? 'save.offline' : 'save.error')}
 		</span>
 	{:else}
-		<span class="text-muted">Збереження…</span>
+		<span class="text-muted">{t('save.saving')}</span>
 	{/if}
 </span>

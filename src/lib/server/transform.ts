@@ -1,8 +1,18 @@
 import * as shevchenko from 'shevchenko';
 import { militaryExtension } from 'shevchenko-ext-military';
-import { applyDate, applyLetter, formatName, isIdentity, parseName } from '#lib/transform.js';
+import { numberToWords } from '#lib/numwords.js';
+import {
+	applyDate,
+	applyLetter,
+	formatName,
+	isIdentity,
+	parseGender,
+	parseName,
+	pickByGender,
+	possessive
+} from '#lib/transform.js';
 import type { NameToken } from '#lib/transform.js';
-import type { Case, DeclineAs, Transform } from '#lib/types.js';
+import type { Case, DeclineAs, Gender, Transform } from '#lib/types.js';
 
 shevchenko.registerExtension(militaryExtension);
 
@@ -35,7 +45,12 @@ export async function applyTransform(
 }
 
 async function run(value: string, t: Transform): Promise<string> {
+	// a gender choice replaces the value with one of the given texts
+	if (t.byGender) return applyLetter(pickByGender(t.byGender, await genderOf(value)), t.letter);
+
 	let v = applyDate(value, t);
+	if (t.words) return applyLetter(numberToWords(v, t.words, t.currency) ?? v, t.letter);
+
 	let tokens: NameToken[] | null = null;
 	if (t.case && t.case !== 'nom') {
 		if ((t.declineAs ?? 'name') === 'name') {
@@ -52,7 +67,37 @@ async function run(value: string, t: Transform): Promise<string> {
 	} else if (tokens) {
 		v = formatName(tokens, 'full');
 	}
+	if (t.possessive) v = possessive(v);
 	return applyLetter(v, t.letter);
+}
+
+const CYRILLIC_RE = /[А-Яа-яІіЇїЄєҐґ]/;
+
+/**
+ * The gender a value stands for: a Gender field (m/f/x) or a word like “female” / «жінка»;
+ * failing that, a Ukrainian full name’s gender as shevchenko.js detects it. Latin-script
+ * names are never guessed — an English document needs a Gender field.
+ */
+export async function genderOf(value: string): Promise<Gender | null> {
+	const direct = parseGender(value);
+	if (direct || !CYRILLIC_RE.test(value)) return direct;
+	const tokens = parseName(value);
+	if (!tokens) return null;
+	const get = (r: string) => tokens.find((x) => x.role === r)?.text;
+	try {
+		const g = await shevchenko.detectGender({
+			givenName: get('given'),
+			patronymicName: get('patronymic'),
+			familyName: get('family')
+		});
+		return g === shevchenko.GrammaticalGender.FEMININE
+			? 'f'
+			: g === shevchenko.GrammaticalGender.MASCULINE
+				? 'm'
+				: null;
+	} catch {
+		return null;
+	}
 }
 
 async function declineName(tokens: NameToken[], c: Case): Promise<NameToken[]> {

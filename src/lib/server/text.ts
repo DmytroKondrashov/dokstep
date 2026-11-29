@@ -102,11 +102,11 @@ export function textOperation(
 	const { lines, eol } = split(all);
 	const i = Number(op.para.slice(op.para.lastIndexOf('#') + 1));
 	const line = lines[i];
-	if (line === undefined) throw new UserError('Рядок не знайдено');
+	if (line === undefined) throw new UserError('err.lineNotFound');
 	let change: ParaChange;
 	switch (op.kind) {
 		case 'split':
-			if (op.at < 0 || op.at > line.length) throw new UserError('Невірна позиція');
+			if (op.at < 0 || op.at > line.length) throw new UserError('err.badPosition');
 			change = {
 				part: TEXT_PART,
 				at: i,
@@ -115,14 +115,14 @@ export function textOperation(
 			};
 			break;
 		case 'merge':
-			if (lines[i + 1] === undefined) throw new UserError('Це останній рядок');
+			if (lines[i + 1] === undefined) throw new UserError('err.lastLine');
 			change = { part: TEXT_PART, at: i, removed: 2, inserted: [line + lines[i + 1]] };
 			break;
 		case 'delete':
 			change = { part: TEXT_PART, at: i, removed: 1, inserted: lines.length > 1 ? [] : [''] };
 			break;
 		default:
-			throw new UserError('У файлі .txt немає форматування й таблиць');
+			throw new UserError('err.txtNoFormatting');
 	}
 	const next = [
 		...lines.slice(0, change.at),
