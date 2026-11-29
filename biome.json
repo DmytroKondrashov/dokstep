@@ -63,6 +63,8 @@
 
 			"*.config.*",
 			"start.js",
+			"server.js",
+			"bin/**",
 			"biome.json",
 			"package.json",
 			"tsconfig.json"

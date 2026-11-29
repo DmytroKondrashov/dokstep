@@ -11,6 +11,9 @@ documents fill themselves in, in the right forms and with all the original forma
 
 No template languages, placeholders or programming: the sample document itself is the template.
 
+**Try it:** with [Node.js](https://nodejs.org) 22.13+ installed, run `npx dokstep`. It opens in your
+browser (see [Install and run](#install-and-run)).
+
 ---
 
 ## Three key advantages
@@ -231,7 +234,41 @@ Entered data is not lost on a page reload, a closed browser, or a crashed or unr
 
 ---
 
-## Quick start
+## Install and run
+
+You need **[Node.js](https://nodejs.org) 22.13 or newer** (the LTS version is fine). Then, in a
+terminal:
+
+```bash
+npx dokstep
+```
+
+Dokstep starts and opens in your browser. That’s all: no database, account or internet
+connection is needed after the download. To keep it installed instead of downloading it each time:
+
+```bash
+npm install -g dokstep
+dokstep
+```
+
+- **Your data** is kept in your user folder, separate from the program, so updating never touches
+  it. Windows: `%LOCALAPPDATA%\Dokstep`. macOS: `~/Library/Application Support/Dokstep`. Linux:
+  `~/.local/share/dokstep`. The path is printed at start.
+- **Update:** `npx dokstep@latest` (or `npm install -g dokstep@latest`).
+- **Stop:** Ctrl+C in the terminal. Starting it again while it runs just opens the browser.
+- **Only this computer** can open it by default. `dokstep --host 0.0.0.0` makes it reachable from your
+  network, but there is no login yet, so anyone who can reach it sees all data.
+
+| Option                | Default         | Purpose                                         |
+| --------------------- | --------------- | ----------------------------------------------- |
+| `-p`, `--port <n>`    | `3000`          | port; the next free one is used if it is taken  |
+| `--host <addr>`       | `127.0.0.1`     | address to listen on                            |
+| `-d`, `--data <dir>`  | your user folder | where the data is kept                         |
+| `--no-open`           | —               | do not open the browser                         |
+
+`PORT`, `HOST` and `DATA_DIR` environment variables work as well.
+
+## Quick start (from source)
 
 Requires **Node.js ≥ 22.13** (the built-in `node:sqlite` is used; no separate database needed).
 
@@ -250,13 +287,14 @@ npm run build
 npm start                      # http://localhost:3000
 ```
 
-`npm start` runs the server over plain HTTP — on this computer or on the local network (e.g.
-`http://192.168.1.10:3000`). Protection against cross-site requests stays on.
+`npm start` runs the server over plain HTTP, by default for this computer only; with
+`HOST=0.0.0.0` also on the local network (e.g. `http://192.168.1.10:3000`). Protection against
+cross-site requests stays on.
 
 | Variable          | Default            | Purpose                                                        |
 | ----------------- | ------------------ | -------------------------------------------------------------- |
 | `DATA_DIR`        | `./data`           | folder with the `dokstep.db` database (processes, samples, cases) |
-| `PORT` / `HOST`   | `3000` / `0.0.0.0` | server address                                                 |
+| `PORT` / `HOST`   | `3000` / `127.0.0.1` | server address                                               |
 | `BODY_SIZE_LIMIT` | `100M`             | largest uploaded file (sample, export)                         |
 | `ORIGIN`          | —                  | set when Dokstep runs behind an HTTPS proxy, e.g. `https://docs.example.org` |
 
